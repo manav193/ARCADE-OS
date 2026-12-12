@@ -29,9 +29,10 @@
 .audio-hud__panel small{color:var(--muted);font:600 .61rem JetBrains Mono;letter-spacing:.08em}
 @media(max-width:1024px) and (pointer:coarse),(max-width:760px){
   .mobile-controls{display:flex}
-  .os-window[data-game-theme] .window-content{padding:12px 12px 148px}
-  .snake-wrap,.exp-game{gap:8px;align-content:start}
-  .snake-board,.exp-game canvas{width:min(420px,100%,calc(100vh - 320px));height:auto;aspect-ratio:1}
+  .os-window[data-game-theme] .window-content{padding:10px 12px 146px}
+  .snake-wrap,.exp-game{gap:8px;justify-content:flex-start}
+  .snake-board,.exp-game canvas{width:auto;height:auto;max-width:min(420px,100%);max-height:calc(100% - 38px);aspect-ratio:1/1}
+  body.embed-core-mode .snake-board,body.embed-core-mode .exp-game canvas{max-height:calc(100vh - 200px)!important}
   .snake-meta,.exp-game__meta{gap:10px;font-size:.63rem}
   .snake-meta .primary,.exp-game__meta .primary{margin-top:0;padding:8px 12px;font-size:.64rem}
   .audio-hud{right:54px;top:9px;bottom:auto;align-items:flex-start}
@@ -42,8 +43,8 @@
   .touch-dpad{width:126px;height:120px;gap:4px}
   .touch-dpad button{min-height:36px;font-size:.82rem}
   .touch-action{width:68px;height:68px;font-size:.58rem}
-  .os-window[data-game-theme] .window-content{padding:10px 10px 136px}
-  .snake-board,.exp-game canvas{width:min(330px,100%,calc(100vh - 305px))}
+  .os-window[data-game-theme] .window-content{padding:8px 10px 134px}
+  .snake-board,.exp-game canvas{max-width:min(330px,100%);max-height:calc(100% - 36px)}
 }
 @media(min-width:1025px) and (pointer:fine){
   .mobile-controls{display:none}

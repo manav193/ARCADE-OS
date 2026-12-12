@@ -823,7 +823,8 @@ export function installAppEcosystem(ArcadeOS) {
         return finish(null, `Invalid sound name: ${sound}`);
       }
       try {
-        ArcadeOS.audio?.play(sound);
+        await ArcadeOS.unlockAudio?.();
+        await ArcadeOS.audio?.play(sound);
       } catch {}
       return finish(true, null);
     }

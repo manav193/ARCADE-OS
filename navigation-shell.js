@@ -21,6 +21,7 @@ export function installNavigationShell(ArcadeOS) {
   const isEmbedded = Boolean(ArcadeOS.embed?.isEmbedded) || (() => {
     try { return window.self !== window.top; } catch { return true; }
   })();
+  const isCoreEmbed = () => Boolean(ArcadeOS.embed?.isCoreEmbed || document.body.classList.contains('embed-core-mode'));
 
   const rail = document.createElement('aside');
   rail.className = 'command-rail';
@@ -100,7 +101,7 @@ export function installNavigationShell(ArcadeOS) {
   });
 
   document.addEventListener('keydown', event => {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || isCoreEmbed()) return;
     const editable = event.target instanceof Element && event.target.matches('input,textarea,select,[contenteditable="true"]');
     const activeGame = ArcadeOS.inputGuard?.getActiveGame?.();
     const gameRunning = Boolean(activeGame && ArcadeOS.controls?.getSession?.(activeGame)?.state === 'running');
@@ -168,6 +169,16 @@ export function installNavigationShell(ArcadeOS) {
     if (matchMedia('(max-width: 860px)').matches) setCollapsed(true);
   }
 
+  function syncRailWidthVar(collapsed) {
+    if (isCoreEmbed() || matchMedia('(max-width: 860px)').matches) {
+      document.documentElement.style.setProperty('--rail-w', '0px');
+    } else {
+      document.documentElement.style.setProperty('--rail-w', collapsed ? '64px' : '242px');
+    }
+    requestAnimationFrame(() => ArcadeOS.windowState?.clampAll?.());
+    window.setTimeout(() => ArcadeOS.windowState?.clampAll?.(), 260);
+  }
+
   function setCollapsed(collapsed, persist = true) {
     state.collapsed = collapsed;
     rail.classList.toggle('is-collapsed', collapsed);
@@ -180,12 +191,16 @@ export function installNavigationShell(ArcadeOS) {
       collapseBtn.setAttribute('aria-label', collapsed ? 'Expand navigation' : 'Collapse navigation');
       collapseBtn.title = collapsed ? 'Expand navigation' : 'Collapse navigation';
     }
+    syncRailWidthVar(collapsed);
     if (persist && !matchMedia('(max-width: 860px)').matches) ArcadeOS.storage?.set('commandRailCollapsed', collapsed);
   }
 
   function syncResponsiveState() {
     if (matchMedia('(max-width: 860px)').matches && !document.body.classList.contains('rail-open-mobile')) setCollapsed(true, false);
-    else document.body.classList.remove('rail-open-mobile');
+    else {
+      document.body.classList.remove('rail-open-mobile');
+      syncRailWidthVar(state.collapsed);
+    }
   }
 
   function rememberRecent(id) {

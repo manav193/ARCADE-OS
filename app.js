@@ -1,7 +1,44 @@
 const AppRegistry=new Map(),SystemBus=new EventTarget();
 const THEME_CLASSES=['theme-violet','theme-amber','theme-emerald','theme-crimson'];
 const THEME_CYCLE=['',...THEME_CLASSES];
-const isEmbedded=(()=>{try{return window.self!==window.top}catch{return true}})();
+const GAME_LIST=['snake','breakout','pong','blockdrop','voidinvaders','vectordrift'];
+const APP_ALIASES={neonsnake:'snake',neonbreakout:'breakout',neonpong:'pong',invaders:'voidinvaders',drift:'vectordrift',config:'settings'};
+
+const isIframe=(()=>{try{return window.self!==window.top}catch{return true}})();
+const urlParams=new URLSearchParams(window.location.search);
+let isCoreEmbed=urlParams.get('embed')==='core';
+const initialEmbedApp=(urlParams.get('app')||urlParams.get('game')||'').trim().toLowerCase();
+const initialAutoStart=['1','true','yes'].includes((urlParams.get('autostart')||'').trim().toLowerCase());
+const initialEmbedBg=(urlParams.get('bg')||'transparent').trim().toLowerCase();
+const initialUrlTheme=urlParams.get('theme');
+const isEmbedded=isIframe||isCoreEmbed;
+
+/* --- Unified Shared Web Audio Context & Global First-Gesture Unlocker --- */
+function getSharedAudioContext(){
+  const Ctx=window.AudioContext||window.webkitAudioContext;
+  if(!Ctx)return null;
+  if(!window.__arcadeSharedAudioCtx||window.__arcadeSharedAudioCtx.state==='closed'){
+    window.__arcadeSharedAudioCtx=new Ctx();
+  }
+  return window.__arcadeSharedAudioCtx;
+}
+
+async function unlockSharedAudioContext(){
+  const ctx=getSharedAudioContext();
+  if(!ctx)return null;
+  if(ctx.state==='suspended'){
+    try{await ctx.resume();}catch{}
+  }
+  return ctx;
+}
+
+const onFirstUserGesture=()=>{
+  const ctx=getSharedAudioContext();
+  if(ctx&&ctx.state==='suspended')ctx.resume().catch(()=>{});
+};
+window.addEventListener('pointerdown',onFirstUserGesture,{capture:true,passive:true});
+window.addEventListener('keydown',onFirstUserGesture,{capture:true,passive:true});
+window.addEventListener('touchstart',onFirstUserGesture,{capture:true,passive:true});
 
 const Storage={
   get(k,f=null){try{const v=localStorage.getItem(`arcadeos:${k}`);return v==null?f:JSON.parse(v)}catch{return f}},
@@ -36,19 +73,35 @@ function gameShell(id,label,controls){
 }
 
 const layer=document.querySelector('[data-window-layer]'),template=document.querySelector('#window-template');
-let topZ=40,windowOffset=0;
+let topZ=40,cascadeIndex=0,lastClickSfxAt=0;
+
+function activateCoreEmbedMode(bgMode=initialEmbedBg){
+  isCoreEmbed=true;
+  document.documentElement.classList.add('embed-core-html');
+  document.body.classList.add('is-embedded','embed-core-mode');
+  document.body.dataset.embedded='true';
+  document.body.dataset.embedMode='core';
+  document.body.dataset.embedBg=bgMode==='solid'||bgMode==='panel'?'panel':'transparent';
+  document.querySelector('[data-boot]')?.classList.add('is-done');
+}
+
+if(isCoreEmbed)activateCoreEmbedMode(initialEmbedBg);
 
 window.addEventListener('DOMContentLoaded',()=>{
   if(isEmbedded){
     document.body.classList.add('is-embedded');
     document.body.dataset.embedded='true';
   }
-  const bootDelay=isEmbedded||!Storage.get('showBoot',true)?120:900;
-  const t=window.setTimeout(()=>document.querySelector('[data-boot]')?.classList.add('is-done'),bootDelay);
-  window.addEventListener('pagehide',()=>window.clearTimeout(t),{once:true});
+  if(isCoreEmbed){
+    activateCoreEmbedMode(initialEmbedBg);
+  }else{
+    const bootDelay=isEmbedded||!Storage.get('showBoot',true)?120:900;
+    const t=window.setTimeout(()=>document.querySelector('[data-boot]')?.classList.add('is-done'),bootDelay);
+    window.addEventListener('pagehide',()=>window.clearTimeout(t),{once:true});
+  }
   updateClock();
-  const clockTimer=window.setInterval(()=>{if(!document.hidden)updateClock();},10000);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateClock();});
+  const clockTimer=window.setInterval(()=>{if(!document.hidden&&!isCoreEmbed)updateClock();},10000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!isCoreEmbed)updateClock();});
   window.addEventListener('pagehide',()=>window.clearInterval(clockTimer),{once:true});
   document.addEventListener('click',handleClick);
   SystemBus.dispatchEvent(new CustomEvent('system:ready'));
@@ -56,13 +109,27 @@ window.addEventListener('DOMContentLoaded',()=>{
 });
 
 function handleClick(e){
+  if(e.isTrusted){
+    const clickedBtn=e.target.closest('button');
+    if(clickedBtn&&!clickedBtn.matches('[data-open],[data-rail-open],[data-sound-test],[data-setting-test-sfx],[data-touch-key]')){
+      const now=performance.now();
+      if(now-lastClickSfxAt>40){
+        lastClickSfxAt=now;
+        window.ArcadeOS?.audio?.play('click');
+      }
+    }
+  }
+
   const o=e.target.closest('[data-open]');
-  if(o){openApp(o.dataset.open);return;}
+  if(o){(window.ArcadeOS?.openApp||openApp)(o.dataset.open);return;}
   const w=e.target.closest('.os-window');
   if(!w)return;
   if(e.target.closest('[data-close]'))return destroyWindow(w);
   if(e.target.closest('[data-minimize]'))w.classList.add('is-min');
-  if(e.target.closest('[data-maximize]'))w.classList.toggle('is-max');
+  if(e.target.closest('[data-maximize]')){
+    w.classList.toggle('is-max');
+    if(!w.classList.contains('is-max'))positionWindowSafely(w);
+  }
   if(e.target.closest('[data-cycle-theme]'))cycleTheme();
   if(e.target.closest('[data-clear-storage]')){Storage.clear();toast('LOCAL DATA CLEARED');}
   if(e.target.closest('[data-toggle-motion]')){
@@ -74,29 +141,102 @@ function handleClick(e){
   if(r)startGame(w,r.dataset.restartGame);
 }
 
+function getSafeWindowBounds(winWidth=0,winHeight=0){
+  const vw=window.innerWidth;
+  const vh=window.innerHeight;
+  if(isCoreEmbed||document.body.classList.contains('embed-core-mode')){
+    return{minLeft:0,maxLeft:0,minTop:0,maxTop:0,topbarHeight:0,dockHeight:0,vw,vh};
+  }
+  const topbar=document.querySelector('.topbar');
+  const topbarHeight=topbar&&getComputedStyle(topbar).display!=='none'?(Math.round(topbar.getBoundingClientRect().height)||54):0;
+  const minTop=topbarHeight+8;
+
+  const rail=document.querySelector('[data-command-rail]');
+  const railWidth=rail&&vw>860&&getComputedStyle(rail).display!=='none'?Math.round(rail.getBoundingClientRect().width):0;
+  const minLeft=railWidth+8;
+
+  const dock=document.querySelector('.dock');
+  const dockRect=dock&&getComputedStyle(dock).display!=='none'?dock.getBoundingClientRect():null;
+  const dockHeight=dockRect&&dockRect.height>0?Math.max(0,vh-Math.round(dockRect.top)):0;
+
+  const maxLeft=Math.max(minLeft,vw-winWidth-8);
+  const fitAboveDock=vh-winHeight-dockHeight-8;
+  const titleBarLimit=vh-64;
+  const maxTop=Math.max(minTop,Math.min(titleBarLimit,Math.max(minTop,fitAboveDock)));
+  return{minLeft,maxLeft,minTop,maxTop,titleBarLimit:Math.max(minTop,titleBarLimit),topbarHeight,dockHeight,vw,vh};
+}
+
+function positionWindowSafely(win,preferredLeft=null,preferredTop=null){
+  if(!win||!win.isConnected||isCoreEmbed||document.body.classList.contains('embed-core-mode')||win.classList.contains('is-max'))return;
+  win.style.transform='none';
+  const rect=win.getBoundingClientRect();
+  const w=Math.round(rect.width||win.offsetWidth||320);
+  const h=Math.round(rect.height||win.offsetHeight||240);
+  const b=getSafeWindowBounds(w,h);
+
+  const availW=Math.max(0,b.vw-b.minLeft-8);
+  const availH=Math.max(0,b.vh-b.minTop-b.dockHeight-8);
+  const baseLeft=b.minLeft+Math.max(0,Math.round((availW-w)/2));
+  const baseTop=b.minTop+Math.max(0,Math.round((availH-h)/2));
+
+  const targetLeft=preferredLeft!==null?preferredLeft:baseLeft;
+  const targetTop=preferredTop!==null?preferredTop:baseTop;
+
+  const clampedLeft=Math.round(Math.max(b.minLeft,Math.min(targetLeft,b.maxLeft)));
+  const clampedTop=Math.round(Math.max(b.minTop,Math.min(targetTop,b.maxTop)));
+
+  win.style.left=`${clampedLeft}px`;
+  win.style.top=`${clampedTop}px`;
+}
+
 function openApp(id){
-  if((id==='developer'||id==='overdrive')&&!window.ArcadeOS?.cheats?.authorized){
+  const resolvedId=APP_ALIASES[id]||id;
+  if((resolvedId==='developer'||resolvedId==='overdrive')&&!window.ArcadeOS?.cheats?.authorized){
     toast('CLASSIFIED // NIMO HANDSHAKE REQUIRED');
     return;
   }
-  const app=AppRegistry.get(id);
+  const app=AppRegistry.get(resolvedId);
   if(!app)return;
-  const ex=layer.querySelector(`[data-app="${id}"]`);
-  if(ex){ex.classList.remove('is-min');return focusWindow(ex);}
+
+  if(isCoreEmbed||document.body.classList.contains('embed-core-mode')){
+    layer.querySelectorAll('.os-window[data-app]').forEach(other=>{
+      if(other.dataset.app!==resolvedId)destroyWindow(other);
+    });
+  }
+
+  const ex=layer.querySelector(`[data-app="${resolvedId}"]`);
+  if(ex){
+    ex.classList.remove('is-min');
+    positionWindowSafely(ex,parseFloat(ex.style.left)||null,parseFloat(ex.style.top)||null);
+    window.ArcadeOS?.audio?.play('select');
+    return focusWindow(ex);
+  }
+
   const n=template.content.firstElementChild.cloneNode(true);
-  n.dataset.app=id;
+  n.dataset.app=resolvedId;
   n.querySelector('.window-title').textContent=app.title;
   n.querySelector('.window-content').innerHTML=app.render();
-  const mobileView=window.innerWidth<=760;
-  if(!mobileView)windowOffset=(windowOffset+24)%120;
-  const ox=mobileView?0:windowOffset;
-  n.style.left=`calc(50% + ${ox}px)`;
-  n.style.top=mobileView?'46%':`calc(48% + ${ox/3}px)`;
   layer.appendChild(n);
+
+  if(!isCoreEmbed&&!document.body.classList.contains('embed-core-mode')){
+    const rect=n.getBoundingClientRect();
+    const w=Math.round(rect.width||n.offsetWidth||320);
+    const h=Math.round(rect.height||n.offsetHeight||240);
+    const b=getSafeWindowBounds(w,h);
+    const mobileView=b.vw<=760;
+    const step=mobileView?0:(cascadeIndex++%5);
+    const availW=Math.max(0,b.vw-b.minLeft-8);
+    const availH=Math.max(0,b.vh-b.minTop-b.dockHeight-8);
+    const prefLeft=b.minLeft+Math.max(0,Math.round((availW-w)/2))+(step?((step-2)*22):0);
+    const prefTop=b.minTop+Math.max(0,Math.round((availH-h)/2))+(step?((step-2)*16):0);
+    positionWindowSafely(n,prefLeft,prefTop);
+  }
+
   focusWindow(n);
   enableDrag(n);
-  bindApp(n,id);
-  SystemBus.dispatchEvent(new CustomEvent('app:opened',{detail:{id}}));
+  bindApp(n,resolvedId);
+  window.ArcadeOS?.audio?.play(GAME_LIST.includes(resolvedId)?'launch':'menu');
+  SystemBus.dispatchEvent(new CustomEvent('app:opened',{detail:{id:resolvedId}}));
 }
 
 function bindApp(w,id){
@@ -121,17 +261,23 @@ function enableDrag(w){
   const h=w.querySelector('[data-drag-handle]');
   let a=false,sx=0,sy=0,sl=0,st=0,p=null;
   h.addEventListener('pointerdown',e=>{
-    if(e.target.closest('button')||w.classList.contains('is-max'))return;
+    if(e.target.closest('button')||w.classList.contains('is-max')||isCoreEmbed||document.body.classList.contains('embed-core-mode'))return;
     a=true;p=e.pointerId;focusWindow(w);
     try{h.setPointerCapture(p);}catch{}
     const r=w.getBoundingClientRect();
     sx=e.clientX;sy=e.clientY;sl=r.left;st=r.top;
-    w.style.transform='none';w.style.left=`${r.left}px`;w.style.top=`${r.top}px`;
+    const b=getSafeWindowBounds(Math.round(r.width),Math.round(r.height));
+    w.style.transform='none';
+    w.style.left=`${Math.round(Math.max(b.minLeft,Math.min(sl,b.maxLeft)))}px`;
+    w.style.top=`${Math.round(Math.max(b.minTop,Math.min(st,b.titleBarLimit)))}px`;
   });
   h.addEventListener('pointermove',e=>{
     if(!a)return;
-    w.style.left=`${Math.max(0,Math.min(innerWidth-w.offsetWidth,sl+e.clientX-sx))}px`;
-    w.style.top=`${Math.max(0,Math.min(innerHeight-w.offsetHeight-54,st+e.clientY-sy))}px`;
+    const b=getSafeWindowBounds(w.offsetWidth,w.offsetHeight);
+    const nextLeft=Math.round(Math.max(b.minLeft,Math.min(b.maxLeft,sl+e.clientX-sx)));
+    const nextTop=Math.round(Math.max(b.minTop,Math.min(b.titleBarLimit,st+e.clientY-sy)));
+    w.style.left=`${nextLeft}px`;
+    w.style.top=`${nextTop}px`;
   });
   const stop=()=>{
     a=false;
@@ -174,13 +320,12 @@ function runCommand(c){
   if(c==='theme'){cycleTheme();return 'Theme cycled.';}
   if(c.startsWith('open ')){
     const q=c.slice(5).replace(/\s+/g,'');
-    const aliases={neonsnake:'snake',neonbreakout:'breakout',neonpong:'pong',invaders:'voidinvaders',drift:'vectordrift'};
-    const id=aliases[q]||q;
+    const id=APP_ALIASES[q]||q;
     if((id==='developer'||id==='overdrive')&&!window.ArcadeOS?.cheats?.authorized){
       return 'ACCESS RESTRICTED // Complete NIMO handshake first.';
     }
     if(AppRegistry.has(id)){
-      openApp(id);
+      (window.ArcadeOS?.openApp||openApp)(id);
       return `Launching ${escapeHtml(AppRegistry.get(id).name||id)}...`;
     }
     return `Unknown app: ${escapeHtml(q)}`;
@@ -257,7 +402,7 @@ function initSnake(w){
           alive=false;
           if(scoreEl)scoreEl.textContent=String(score);
           draw();
-          window.ArcadeOS?.audio?.play('confirm');
+          window.ArcadeOS?.audio?.play('lineclear');
           SystemBus.dispatchEvent(new CustomEvent('game:score',{detail:{id:'snake',score}}));
           toast(`PERFECT GRID // SCORE ${score}`);
           return;
@@ -356,9 +501,9 @@ function initBreakout(w){
 
     for(const b of balls){
       b.x+=b.vx*sc;b.y+=b.vy*sc;
-      if(b.x<7){b.x=7;b.vx=Math.abs(b.vx);}
-      if(b.x>413){b.x=413;b.vx=-Math.abs(b.vx);}
-      if(b.y<7){b.y=7;b.vy=Math.abs(b.vy);}
+      if(b.x<7){b.x=7;b.vx=Math.abs(b.vx);window.ArcadeOS?.audio?.play('blip');}
+      if(b.x>413){b.x=413;b.vx=-Math.abs(b.vx);window.ArcadeOS?.audio?.play('blip');}
+      if(b.y<7){b.y=7;b.vy=Math.abs(b.vy);window.ArcadeOS?.audio?.play('blip');}
       if(b.vy>0&&b.y>386&&b.y<408&&b.x>=p-4&&b.x<=p+pw()+4){
         const ratio=(b.x-(p+pw()/2))/(pw()/2);
         b.vx=Math.max(-4.8,Math.min(4.8,ratio*4.4))||(b.vx>=0?1.6:-1.6);
@@ -383,7 +528,7 @@ function initBreakout(w){
       bricks=makeBricks();
       const ws=Math.min(1.42,1+(wave-1)*0.07);
       balls=[{x:Math.max(30,Math.min(390,p+pw()/2)),y:330,vx:3.2*ws,vy:-3.2*ws}];
-      window.ArcadeOS?.audio?.play('confirm');
+      window.ArcadeOS?.audio?.play('lineclear');
       toast(`WAVE ${wave} // BRICKS RESTORED`);
     }
 
@@ -480,8 +625,8 @@ function initPong(w){
     ai=Math.max(0,Math.min(340,ai));
 
     b.x+=b.vx*sc;b.y+=b.vy*sc;
-    if(b.y<6){b.y=6;b.vy=Math.abs(b.vy);}
-    if(b.y>414){b.y=414;b.vy=-Math.abs(b.vy);}
+    if(b.y<6){b.y=6;b.vy=Math.abs(b.vy);window.ArcadeOS?.audio?.play('blip');}
+    if(b.y>414){b.y=414;b.vy=-Math.abs(b.vy);window.ArcadeOS?.audio?.play('blip');}
     if(b.vx<0&&b.x<24&&b.x>8&&b.y>=p-4&&b.y<=p+ph()+4){
       const ratio=(b.y-(p+ph()/2))/(ph()/2);
       b.vx=Math.min(7.2,Math.abs(b.vx)*1.04);
@@ -598,7 +743,7 @@ function escapeHtml(v){
   return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
 }
 
-/* --- Portfolio Embed & Origin-Validated postMessage Bridge --- */
+/* --- Portfolio Embed, Core Mode (?embed=core) & Origin-Validated postMessage Bridge --- */
 const customAllowedOrigins=new Set();
 const referrerOrigin=(()=>{
   if(!document.referrer)return null;
@@ -607,6 +752,7 @@ const referrerOrigin=(()=>{
 let validatedParentOrigin=null;
 let suppressThemeEcho=false;
 let suppressNimoEcho=false;
+let coreBootAppMounted=false;
 
 function isTrustedEmbedOrigin(origin){
   if(!origin||typeof origin!=='string'||origin==='null')return false;
@@ -627,7 +773,7 @@ if(referrerOrigin&&isTrustedEmbedOrigin(referrerOrigin)){
 }
 
 function postToPortfolio(type,payload={},allowHandshakeFallback=false){
-  if(!isEmbedded||!window.parent||window.parent===window)return false;
+  if(!isIframe||!window.parent||window.parent===window)return false;
   const targetOrigin=validatedParentOrigin||(allowHandshakeFallback?'*':null);
   if(!targetOrigin)return false;
   try{
@@ -638,9 +784,39 @@ function postToPortfolio(type,payload={},allowHandshakeFallback=false){
   }
 }
 
+function launchCoreApp(rawId,options={}){
+  const clean=String(rawId||'').trim().toLowerCase();
+  const resolvedId=APP_ALIASES[clean]||clean;
+  if(!resolvedId||!AppRegistry.has(resolvedId))return{launched:false,appId:resolvedId||null};
+  if((resolvedId==='developer'||resolvedId==='overdrive')&&!window.ArcadeOS?.cheats?.authorized){
+    return{launched:false,appId:resolvedId,error:'NIMO authorization required'};
+  }
+  if(!options.keepChrome){
+    activateCoreEmbedMode(options.bg||initialEmbedBg);
+  }
+  layer.querySelectorAll('.os-window[data-app]').forEach(win=>{
+    if(win.dataset.app!==resolvedId)destroyWindow(win);
+  });
+  (window.ArcadeOS?.openApp||openApp)(resolvedId);
+  if(options.autoStart&&GAME_LIST.includes(resolvedId)){
+    window.setTimeout(()=>window.ArcadeOS?.controls?.start?.(resolvedId),35);
+  }
+  return{launched:true,appId:resolvedId,coreMode:isCoreEmbed};
+}
+
+function mountInitialCoreAppIfNeeded(){
+  if(!isCoreEmbed||coreBootAppMounted||!initialEmbedApp)return;
+  const target=APP_ALIASES[initialEmbedApp]||initialEmbedApp;
+  if(!AppRegistry.has(target))return;
+  coreBootAppMounted=true;
+  launchCoreApp(target,{autoStart:initialAutoStart,bg:initialEmbedBg});
+}
+
 function buildReadyPayload(){
   return{
-    embedded:isEmbedded,
+    embedded:isIframe,
+    coreMode:isCoreEmbed,
+    activeApp:document.body.dataset.activeApp||initialEmbedApp||null,
     theme:Storage.get('theme','')||'cyan',
     nimoAuthorized:Boolean(window.ArcadeOS?.cheats?.authorized),
     overdriveEnabled:Boolean(window.ArcadeOS?.cheats?.enabled),
@@ -649,14 +825,14 @@ function buildReadyPayload(){
 }
 
 function scheduleEmbedReady(){
-  if(!isEmbedded)return;
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
-    postToPortfolio('ARCADE_READY',buildReadyPayload(),true);
+    mountInitialCoreAppIfNeeded();
+    if(isIframe)postToPortfolio('ARCADE_READY',buildReadyPayload(),true);
   }));
 }
 
 window.addEventListener('message',event=>{
-  if(!isEmbedded||event.source!==window.parent||event.source===window)return;
+  if(!isIframe||event.source!==window.parent||event.source===window)return;
   const data=event.data;
   if(!data||typeof data!=='object'||typeof data.type!=='string')return;
   if(data.type.startsWith('arcade:sdk:'))return;
@@ -667,6 +843,18 @@ window.addEventListener('message',event=>{
 
   if(data.type==='ARCADE_READY'||data.type==='ARCADE_PING'||data.type==='ARCADE_INIT'){
     postToPortfolio('ARCADE_READY',buildReadyPayload());
+    return;
+  }
+
+  if(data.type==='ARCADE_LAUNCH_APP'){
+    const targetApp=payload.appId||payload.app||payload.game||payload.id||'';
+    const keepChrome=payload.mode==='desktop'||payload.keepChrome===true;
+    const res=launchCoreApp(targetApp,{
+      keepChrome,
+      autoStart:Boolean(payload.autoStart),
+      bg:payload.bg||initialEmbedBg
+    });
+    postToPortfolio('ARCADE_APP_LAUNCHED',res);
     return;
   }
 
@@ -706,8 +894,8 @@ window.addEventListener('message',event=>{
       }else{
         const authResult=cheats?.authorizeFromNimo?.({fromBridge:true});
         if(payload.enableOverdrive)cheats?.enable?.();
-        if(payload.openOverdrive)openApp('overdrive');
-        else if(payload.openDeveloper)openApp('developer');
+        if(payload.openOverdrive)(window.ArcadeOS?.openApp||openApp)('overdrive');
+        else if(payload.openDeveloper)(window.ArcadeOS?.openApp||openApp)('developer');
         postToPortfolio('ARCADE_NIMO_AUTH',{
           authorized:Boolean(cheats?.authorized),
           code:authResult?.code||cheats?.sessionCode||null
@@ -720,7 +908,7 @@ window.addEventListener('message',event=>{
 });
 
 SystemBus.addEventListener('game:score',event=>{
-  if(!isEmbedded)return;
+  if(!isIframe)return;
   const id=event.detail?.id;
   const score=Number(event.detail?.score||0);
   if(!id)return;
@@ -738,27 +926,33 @@ SystemBus.addEventListener('game:score',event=>{
 });
 
 SystemBus.addEventListener('settings:changed',event=>{
-  if(!isEmbedded||suppressThemeEcho)return;
+  if(!isIframe||suppressThemeEcho)return;
   if(event.detail?.key==='theme'&&!event.detail?.remote){
     postToPortfolio('ARCADE_SYNC_THEME',{theme:event.detail.value||'cyan'});
   }
 });
 
 SystemBus.addEventListener('nimo:override-authorized',event=>{
-  if(!isEmbedded||suppressNimoEcho)return;
+  if(!isIframe||suppressNimoEcho)return;
   postToPortfolio('ARCADE_NIMO_AUTH',{authorized:true,code:event.detail?.code||null});
 });
 
 const EmbedBridge=Object.freeze({
   isEmbedded,
+  get isCoreEmbed(){return isCoreEmbed},
   isTrustedOrigin:isTrustedEmbedOrigin,
   getParentOrigin:()=>validatedParentOrigin,
   allowOrigin:origin=>{if(typeof origin==='string'&&origin)customAllowedOrigins.add(origin);},
+  enableCoreMode:bg=>activateCoreEmbedMode(bg),
+  launchApp:(appId,opts)=>launchCoreApp(appId,opts),
   send:(type,payload={})=>postToPortfolio(type,payload),
-  announceReady:()=>postToPortfolio('ARCADE_READY',buildReadyPayload(),true)
+  announceReady:()=>{
+    mountInitialCoreAppIfNeeded();
+    return postToPortfolio('ARCADE_READY',buildReadyPayload(),true);
+  }
 });
 
-applyThemeClass(Storage.get('theme',''),false);
+applyThemeClass(initialUrlTheme!==null?initialUrlTheme:Storage.get('theme',''),initialUrlTheme!==null);
 if(Storage.get('reduceMotion',false))document.body.classList.add('reduce-motion');
 if(Storage.get('crtEffects',false))document.body.classList.add('crt-effects');
 
@@ -769,5 +963,8 @@ window.ArcadeOS=Object.assign(window.ArcadeOS||{},{
   bus:SystemBus,
   storage:Storage,
   applyTheme:applyThemeClass,
+  getAudioContext:getSharedAudioContext,
+  unlockAudio:unlockSharedAudioContext,
+  positionWindowSafely,
   embed:EmbedBridge
 });

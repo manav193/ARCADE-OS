@@ -386,7 +386,8 @@ function createAudioHud(ArcadeOS){
   if(document.querySelector('[data-audio-hud]'))return;
   const volume=resolveMasterPercent(ArcadeOS.storage);
   const hud=document.createElement('aside');hud.className='audio-hud';hud.dataset.audioHud='';
-  hud.innerHTML=`<button type="button" class="audio-hud__trigger" data-audio-hud-toggle aria-label="Open audio controls">♫</button><div class="audio-hud__panel"><div><strong>GLOBAL AUDIO</strong><span data-global-volume-value>${volume}%</span></div><input type="range" min="0" max="100" value="${volume}" data-global-volume><button type="button" data-audio-master-toggle>${ArcadeOS.storage.get('sound',true)?'MUTE ALL':'ENABLE AUDIO'}</button><small data-game-session-status>NO ACTIVE GAME</small></div>`;
+  const anyAudio=Boolean(ArcadeOS.storage.get('sfxEnabled',ArcadeOS.storage.get('sound',true))||ArcadeOS.storage.get('musicEnabled',true));
+  hud.innerHTML=`<button type="button" class="audio-hud__trigger" data-audio-hud-toggle aria-label="Open audio controls">♫</button><div class="audio-hud__panel"><div><strong>GLOBAL AUDIO</strong><span data-global-volume-value>${volume}%</span></div><input type="range" min="0" max="100" value="${volume}" data-global-volume><button type="button" data-audio-master-toggle>${anyAudio?'MUTE ALL':'ENABLE AUDIO'}</button><small data-game-session-status>NO ACTIVE GAME</small></div>`;
   document.body.appendChild(hud);
 }
 
@@ -396,18 +397,22 @@ function syncAudioHud(ArcadeOS){
   if(slider)slider.value=String(volume);
   const label=document.querySelector('[data-global-volume-value]');
   if(label)label.textContent=`${volume}%`;
+  const anyAudio=Boolean(ArcadeOS.storage.get('sfxEnabled',ArcadeOS.storage.get('sound',true))||ArcadeOS.storage.get('musicEnabled',true));
   const button=document.querySelector('[data-audio-master-toggle]');
-  if(button)button.textContent=ArcadeOS.storage.get('sound',true)?'MUTE ALL':'ENABLE AUDIO';
+  if(button)button.textContent=anyAudio?'MUTE ALL':'ENABLE AUDIO';
 }
 
 function toggleMasterAudio(){
   const os=window.ArcadeOS;if(!os)return;
-  const next=!os.storage.get('sound',true);
+  const currentlyOn=Boolean(os.storage.get('sfxEnabled',os.storage.get('sound',true))||os.storage.get('musicEnabled',true));
+  const next=!currentlyOn;
   os.storage.set('sound',next);
   os.storage.set('sfxEnabled',next);
+  os.storage.set('musicEnabled',next);
   os.audio?.setEnabled(next);
   os.music?.setEnabled(next);
   if(!next)os.music?.stop();
+  else os.audio?.play('confirm');
   os.bus?.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'sound',value:next}}));
   syncAudioHud(os);
 }

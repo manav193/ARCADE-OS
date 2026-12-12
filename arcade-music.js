@@ -24,7 +24,7 @@ export function installArcadeMusic(ArcadeOS){
     title:'ARCADE MUSIC',
     name:'Music Mixer',
     description:'Per-game procedural soundtrack and volume controls',
-    render:()=>renderMixer(service,storage)
+    render:()=>renderMixer(service)
   });
 
   bus.addEventListener('app:closed',event=>{
@@ -41,14 +41,16 @@ export function installArcadeMusic(ArcadeOS){
     if(key==='masterVolume'){
       const pct=Math.max(0,Math.min(100,Number(val)||0));
       service.setMasterPercent(pct);
-    }else if(key==='sfxEnabled'||key==='sound'){
+    }else if(key==='sfxEnabled'){
       service.setSfxEnabled(Boolean(val));
-      if(key==='sound'&&!val)service.stop();
     }else if(key==='musicEnabled'){
+      service.setEnabled(Boolean(val));
+    }else if(key==='sound'){
+      service.setSfxEnabled(Boolean(val));
       service.setEnabled(Boolean(val));
     }
     const mixerWin=document.querySelector('.os-window[data-app="music"]');
-    if(mixerWin)refreshMixer(mixerWin,service,storage);
+    if(mixerWin)refreshMixer(mixerWin,service);
   });
 
   document.addEventListener('visibilitychange',()=>{
@@ -68,23 +70,23 @@ export function installArcadeMusic(ArcadeOS){
       const next=!service.enabled;
       service.setEnabled(next);
       bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'musicEnabled',value:next}}));
-      refreshMixer(event.target.closest('.os-window'),service,storage);
+      refreshMixer(event.target.closest('.os-window'),service);
     }
     if(event.target.closest('[data-music-sfx-toggle]')){
       const next=!service.sfxEnabled;
       service.setSfxEnabled(next);
       bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'sfxEnabled',value:next}}));
       if(next)service.playSfx('confirm');
-      refreshMixer(event.target.closest('.os-window'),service,storage);
+      refreshMixer(event.target.closest('.os-window'),service);
     }
     if(event.target.closest('[data-music-stop]')){
       service.stop();
-      refreshMixer(event.target.closest('.os-window'),service,storage);
+      refreshMixer(event.target.closest('.os-window'),service);
     }
     const preview=event.target.closest('[data-music-preview]');
     if(preview){
       service.play(preview.dataset.musicPreview,true);
-      refreshMixer(event.target.closest('.os-window'),service,storage);
+      refreshMixer(event.target.closest('.os-window'),service);
     }
   });
 
@@ -95,14 +97,6 @@ export function installArcadeMusic(ArcadeOS){
     const value=event.target.closest('.setting')?.querySelector('[data-music-volume-value]');
     if(value)value.textContent=`${pct}%`;
     bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'masterVolume',value:pct}}));
-  });
-
-  document.addEventListener('change',event=>{
-    if(event.target.matches('[data-setting-sound],[data-setting-sfx]')){
-      const checked=event.target.checked;
-      service.setSfxEnabled(checked);
-      if(!checked&&event.target.matches('[data-setting-sound]'))service.stop();
-    }
   });
 
   ArcadeOS.music=service;
@@ -127,14 +121,24 @@ function createMusicService(storage,ArcadeOS){
   let volume=Math.max(0,Math.min(0.4,(initialPct/100)*0.4));
 
   if(ArcadeOS.audio){
-    ArcadeOS.audio.setEnabled(Boolean(sfxEnabled&&storage.get('sound',true)));
+    ArcadeOS.audio.setEnabled(Boolean(sfxEnabled));
     ArcadeOS.audio.setVolume?.(initialPct/100);
   }
 
-  function ensure(){
+  function getSharedCtx(){
     if(!AudioContextClass)return null;
-    if(!context){
-      context=new AudioContextClass();
+    if(typeof ArcadeOS?.getAudioContext==='function')return ArcadeOS.getAudioContext();
+    if(!window.__arcadeSharedAudioCtx||window.__arcadeSharedAudioCtx.state==='closed'){
+      window.__arcadeSharedAudioCtx=new AudioContextClass();
+    }
+    return window.__arcadeSharedAudioCtx;
+  }
+
+  function ensure(){
+    const shared=getSharedCtx();
+    if(!shared)return null;
+    if(context!==shared||!master){
+      context=shared;
       master=context.createGain();
       master.gain.value=volume;
       master.connect(context.destination);
@@ -157,10 +161,14 @@ function createMusicService(storage,ArcadeOS){
     osc.stop(start+duration+.03);
   }
 
-  function schedule(){
+  async function schedule(){
     if(!enabled||!activeGame||!GAME_MUSIC[activeGame]||document.hidden)return;
     const ctx=ensure();
     if(!ctx)return;
+    if(ctx.state==='suspended'){
+      try{await ctx.resume();}catch{return;}
+    }
+    if(!enabled||!activeGame||!GAME_MUSIC[activeGame])return;
     const track=GAME_MUSIC[activeGame];
     const speed=window.ArcadeOS?.cheats?.getSpeedScale?.()||1;
     const beat=(60/track.bpm)/speed;
@@ -178,10 +186,11 @@ function createMusicService(storage,ArcadeOS){
     window.clearTimeout(previewTimer);
     activeGame=gameId;
     step=0;
-    if(!enabled||!storage.get('sound',true)||volume<=0.0005)return;
-    if(master&&context){
-      master.gain.cancelScheduledValues(context.currentTime);
-      master.gain.setTargetAtTime(volume,context.currentTime,.02);
+    if(!enabled||volume<=0.0005)return;
+    const ctx=ensure();
+    if(master&&ctx){
+      master.gain.cancelScheduledValues(ctx.currentTime);
+      master.gain.setTargetAtTime(volume,ctx.currentTime,.02);
     }
     schedule();
     const speed=window.ArcadeOS?.cheats?.getSpeedScale?.()||1;
@@ -202,8 +211,8 @@ function createMusicService(storage,ArcadeOS){
       const now=context.currentTime;
       master.gain.cancelScheduledValues(now);
       master.gain.setValueAtTime(Math.max(master.gain.value,.0001),now);
-      master.gain.exponentialRampToValueAtTime(.0001,now+.28);
-      window.setTimeout(()=>{if(master)master.gain.value=volume;},320);
+      master.gain.exponentialRampToValueAtTime(.0001,now+.26);
+      window.setTimeout(()=>{if(master)master.gain.value=volume;},300);
     }
     activeGame=null;
   }
@@ -217,7 +226,6 @@ function createMusicService(storage,ArcadeOS){
   function setSfxEnabled(value){
     sfxEnabled=Boolean(value);
     storage.set('sfxEnabled',sfxEnabled);
-    storage.set('sound',sfxEnabled||enabled);
     ArcadeOS.audio?.setEnabled(sfxEnabled);
   }
 
@@ -242,11 +250,12 @@ function createMusicService(storage,ArcadeOS){
 
   function playSfx(sound='confirm'){
     if(!sfxEnabled)return;
-    if(ArcadeOS.audio)ArcadeOS.audio.play(sound);
+    ArcadeOS.audio?.play(sound);
   }
 
   return{
     supported:Boolean(AudioContextClass),
+    get context(){return getSharedCtx()},
     get enabled(){return enabled},
     get sfxEnabled(){return sfxEnabled},
     get volume(){return volume},
@@ -268,9 +277,9 @@ function renderMixer(service){
   return `<div class="music-shell"><div class="system-panel__hero"><span>PROCEDURAL AUDIO</span><strong>Arcade Music Mixer</strong><small>Original synthesized chiptune loops and SFX generated locally with Web Audio.</small></div><div class="settings-list"><div class="setting"><div><strong>Background music</strong><small>${service.supported?'Play a unique loop for every game':'Web Audio is unavailable'}</small></div><button type="button" data-music-toggle>${service.enabled?'DISABLE':'ENABLE'}</button></div><div class="setting"><div><strong>Chiptune SFX</strong><small>Synthesized game collision, score and UI tones</small></div><button type="button" data-music-sfx-toggle>${service.sfxEnabled?'DISABLE':'ENABLE'}</button></div><div class="setting"><div><strong>Master volume</strong><small data-music-volume-value>${pct}%</small></div><input type="range" min="0" max="100" value="${pct}" data-music-volume></div><div class="setting"><div><strong>Now playing</strong><small>${service.activeGame?GAME_MUSIC[service.activeGame].name:'No active game soundtrack'}</small></div><button type="button" data-music-stop>STOP</button></div></div><div class="music-track-grid">${Object.entries(GAME_MUSIC).map(([id,track])=>`<article><span>${track.bpm} BPM</span><strong>${track.name}</strong><small>${label(id)}</small><button type="button" data-music-preview="${id}">PREVIEW</button></article>`).join('')}</div></div>`;
 }
 
-function refreshMixer(win,service,storage){
+function refreshMixer(win,service){
   const host=win?.querySelector('.window-content');
-  if(host)host.innerHTML=renderMixer(service,storage);
+  if(host)host.innerHTML=renderMixer(service);
 }
 function ensureControlStyles(){if(document.querySelector('link[data-game-controls-css]'))return;const link=document.createElement('link');link.rel='stylesheet';link.href='./game-controls.css';link.dataset.gameControlsCss='';document.head.appendChild(link)}
 function ensureOverdriveStyles(){if(document.querySelector('link[data-nimo-overdrive-css]'))return;const link=document.createElement('link');link.rel='stylesheet';link.href='./nimo-overdrive.css';link.dataset.nimoOverdriveCss='';document.head.appendChild(link)}

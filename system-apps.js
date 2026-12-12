@@ -58,12 +58,12 @@ export function installSystemApps(ArcadeOS) {
             )}
             ${settingRow(
               'Chiptune SFX',
-              'Enable synthesized game & UI sound effects',
-              `<label class="switch"><input type="checkbox" data-setting-sfx data-setting-sound ${sfxEnabled ? 'checked' : ''}><span></span></label>`
+              'Enable synthesized UI clicks, coin pickups, bounces & game tones',
+              `<div class="setting-actions" style="align-items:center"><button type="button" data-setting-test-sfx>TEST SFX</button><label class="switch"><input type="checkbox" data-setting-sfx ${sfxEnabled ? 'checked' : ''}><span></span></label></div>`
             )}
             ${settingRow(
               'Background music',
-              'Play procedural per-game chiptune loops',
+              'Play procedural per-game chiptune loops (independent of SFX)',
               `<label class="switch"><input type="checkbox" data-setting-music ${musicEnabled ? 'checked' : ''}><span></span></label>`
             )}
           </div>
@@ -195,6 +195,9 @@ export function installSystemApps(ArcadeOS) {
 
   bus.addEventListener('nimo:override-authorized', () => refreshSettingsWindow());
   bus.addEventListener('nimo:override-revoked', () => refreshSettingsWindow());
+  bus.addEventListener('settings:changed', event => {
+    if (event.detail?.key === 'sound') refreshSettingsWindow();
+  });
 
   function refreshSettingsWindow() {
     const host = document.querySelector('.os-window[data-app="settings"] .window-content');
@@ -260,7 +263,7 @@ function handleChange(event, ArcadeOS) {
   if (event.target.matches('[data-setting-sfx]')) {
     const enabled = event.target.checked;
     storage.set('sfxEnabled', enabled);
-    storage.set('sound', enabled || storage.get('musicEnabled', true));
+    if (enabled) storage.set('sound', true);
     ArcadeOS.audio?.setEnabled(enabled);
     ArcadeOS.music?.setSfxEnabled?.(enabled);
     if (enabled) ArcadeOS.audio?.play('confirm');
@@ -329,6 +332,19 @@ function handleSystemClick(event, ArcadeOS, eventLog, renderSettings) {
   const preset = event.target.closest('[data-theme-preset]');
   if (preset) {
     setThemePreference(ArcadeOS, preset.dataset.themePreset);
+    return;
+  }
+
+  if (event.target.closest('[data-setting-test-sfx]')) {
+    const sfxOn = storage.get('sfxEnabled', storage.get('sound', true));
+    const vol = storage.get('masterVolume', 80);
+    if (!sfxOn || Number(vol) <= 0) {
+      showSystemToast('ENABLE CHIPTUNE SFX & VOLUME > 0 TO TEST');
+      return;
+    }
+    ArcadeOS.unlockAudio?.();
+    ArcadeOS.audio?.play('lineclear');
+    showSystemToast('PLAYING CHIPTUNE SFX TEST');
     return;
   }
 

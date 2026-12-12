@@ -12,6 +12,7 @@ export function installWorkspaceSession(ArcadeOS){
   let restoring=false;
   let observer=null;
 
+  const isCoreEmbed=()=>Boolean(ArcadeOS.embed?.isCoreEmbed||document.body.classList.contains('embed-core-mode'));
   const clamp=(value,min,max)=>Math.min(max,Math.max(min,Number(value)||0));
   const isRestorable=id=>ArcadeOS.registry?.has(id)&&id!=='library'&&id!=='developer'&&id!=='overdrive';
   const snapshotWindow=win=>{
@@ -38,21 +39,31 @@ export function installWorkspaceSession(ArcadeOS){
   }
 
   function persist(){
-    if(restoring)return;
+    if(restoring||isCoreEmbed())return;
     clearTimeout(saveTimer);
     saveTimer=window.setTimeout(()=>ArcadeOS.storage.set(SESSION_KEY,getSnapshot()),SAVE_DELAY);
   }
 
   function applyGeometry(win,state){
+    if(isCoreEmbed())return;
     if(state.maximized){win.classList.add('is-max');return;}
-    const maxLeft=Math.max(0,window.innerWidth-Math.min(state.width||win.offsetWidth,window.innerWidth));
-    const maxTop=Math.max(0,window.innerHeight-Math.min(state.height||win.offsetHeight,window.innerHeight)-54);
+    const topbar=document.querySelector('.topbar');
+    const topbarH=topbar&&getComputedStyle(topbar).display!=='none'?(Math.round(topbar.getBoundingClientRect().height)||54):0;
+    const minTop=topbarH+8;
+    const rail=document.querySelector('[data-command-rail]');
+    const railW=rail&&window.innerWidth>860&&getComputedStyle(rail).display!=='none'?Math.round(rail.getBoundingClientRect().width):0;
+    const minLeft=railW+8;
+    const winW=Math.min(win.offsetWidth||state.width||320,window.innerWidth-minLeft-8);
+    const maxLeft=Math.max(minLeft,window.innerWidth-winW-8);
+    const maxTop=Math.max(minTop,window.innerHeight-64);
     win.style.transform='none';
-    win.style.left=`${clamp(state.left,0,maxLeft)}px`;
-    win.style.top=`${clamp(state.top,0,maxTop)}px`;
+    win.style.left=`${clamp(state.left,minLeft,maxLeft)}px`;
+    win.style.top=`${clamp(state.top,minTop,maxTop)}px`;
+    ArcadeOS.clampWindow?.(win);
   }
 
   async function restore(){
+    if(isCoreEmbed())return{restored:0,skipped:0};
     const saved=ArcadeOS.storage.get(SESSION_KEY,null);
     if(!saved||saved.version!==1||!Array.isArray(saved.windows)||!saved.windows.length)return{restored:0,skipped:0};
     restoring=true;
@@ -93,7 +104,7 @@ export function installWorkspaceSession(ArcadeOS){
   window.addEventListener('resize',persist,{passive:true});
   window.addEventListener('pagehide',()=>{
     clearTimeout(saveTimer);
-    if(!restoring)ArcadeOS.storage.set(SESSION_KEY,getSnapshot());
+    if(!restoring&&!isCoreEmbed())ArcadeOS.storage.set(SESSION_KEY,getSnapshot());
     observer?.disconnect();
   },{once:true});
   document.addEventListener('click',handleClick);

@@ -3,7 +3,7 @@ const GAME_IDS=['snake','breakout','pong','blockdrop','voidinvaders','vectordrif
 export function installArcadeExpansion(ArcadeOS){
   if(!ArcadeOS||ArcadeOS.arcadeExpansionInstalled)return;
   const{registerApp,bus,storage,registry}=ArcadeOS;
-  const audio=createSoundEngine(storage);
+  const audio=createSoundEngine(storage,ArcadeOS);
 
   registerApp({id:'blockdrop',icon:'▦',title:'BLOCK // DROP',name:'Block Drop',description:'Falling-block puzzle with local high scores',render:()=>gameShell('blockdrop','LINES','ARROWS / WASD · SPACE')});
   registerApp({id:'voidinvaders',icon:'⌁',title:'VOID INVADERS',name:'Void Invaders',description:'Defend the grid from a descending formation',render:()=>gameShell('voidinvaders','SCORE','ARROWS / A-D · SPACE')});
@@ -15,7 +15,6 @@ export function installArcadeExpansion(ArcadeOS){
   bus.addEventListener('app:opened',e=>{
     const id=e.detail?.id;
     recordUsage(storage,id);
-    if(GAME_IDS.includes(id))audio.play('launch');
     window.setTimeout(()=>{
       const w=document.querySelector(`.os-window[data-app="${id}"]`);
       if(!w)return;
@@ -38,10 +37,11 @@ export function installArcadeExpansion(ArcadeOS){
   document.addEventListener('change',e=>{
     if(e.target.matches('[data-sound-enabled]')){
       const enabled=e.target.checked;
-      storage.set('sound',enabled);
       storage.set('sfxEnabled',enabled);
+      if(enabled)storage.set('sound',true);
       audio.setEnabled(enabled);
-      bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'sound',value:enabled}}));
+      if(enabled)audio.play('confirm');
+      bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'sfxEnabled',value:enabled}}));
     }
   });
 
@@ -84,10 +84,9 @@ function handleClick(e,os,audio){
   }
   if(e.target.closest('[data-sound-test]'))audio.play('confirm');
   if(e.target.closest('[data-sound-mute]')){
-    os.storage.set('sound',false);
     os.storage.set('sfxEnabled',false);
     audio.setEnabled(false);
-    os.bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'sound',value:false}}));
+    os.bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'sfxEnabled',value:false}}));
   }
   if(e.target.closest('[data-refresh-stats]')){
     const host=e.target.closest('.window-content');
@@ -113,8 +112,8 @@ function renderStats(s,r){
 }
 
 function renderSoundPanel(s,a){
-  const enabled=s.get('sound',true)&&s.get('sfxEnabled',true);
-  return`<div class="sound-panel"><div class="system-panel__hero"><span>WEB AUDIO SERVICE</span><strong>Sound Engine</strong><small>Procedural chiptune tones generated locally.</small></div><div class="settings-list"><div class="setting"><div><strong>Chiptune SFX</strong><small>Enable interface and arcade game tones</small></div><label class="switch"><input type="checkbox" data-sound-enabled ${enabled?'checked':''}><span></span></label></div><div class="setting"><div><strong>Audio context</strong><small>${a.supported?'Web Audio supported':'Unavailable'}</small></div><span class="service-state">${a.supported?'READY':'UNAVAILABLE'}</span></div><div class="setting"><div><strong>Test output</strong><small>Trigger synthesized confirmation chord</small></div><button type="button" data-sound-test>TEST</button></div></div></div>`;
+  const enabled=s.get('sfxEnabled',s.get('sound',true));
+  return`<div class="sound-panel"><div class="system-panel__hero"><span>WEB AUDIO SERVICE</span><strong>Sound Engine</strong><small>Shared Web Audio chiptune oscillator synthesizer.</small></div><div class="settings-list"><div class="setting"><div><strong>Chiptune SFX</strong><small>Enable interface and arcade game tones</small></div><label class="switch"><input type="checkbox" data-sound-enabled ${enabled?'checked':''}><span></span></label></div><div class="setting"><div><strong>Audio context</strong><small>${a.supported?'Shared Web Audio context ready':'Unavailable'}</small></div><span class="service-state">${a.supported?'READY':'UNAVAILABLE'}</span></div><div class="setting"><div><strong>Test output</strong><small>Trigger synthesized chiptune confirmation chord</small></div><button type="button" data-sound-test>TEST SFX</button></div></div></div>`;
 }
 
 function renderServices(os,a){
@@ -122,53 +121,103 @@ function renderServices(os,a){
   return`<div class="services-shell"><div class="system-panel__hero"><span>DEVELOPER INTERFACE</span><strong>Service Access</strong><small>Stable public runtime services.</small></div><div class="service-grid">${[['ArcadeOS.registry',os.registry.size+' apps'],['ArcadeOS.bus','ACTIVE'],['ArcadeOS.storage','READY'],['ArcadeOS.audio',a.supported?'READY':'UNAVAILABLE'],['ArcadeOS.loopGuard','ACTIVE'],['ArcadeOS.cheats',nimoAuth?(os.cheats?.enabled?'OVERDRIVE':'AUTHORIZED'):'NIMO GATED']].map(([n,st])=>`<article><span>${st}</span><strong>${n}</strong></article>`).join('')}</div><div class="developer-actions"><button type="button" data-export-state>EXPORT STATE</button>${nimoAuth?'<button type="button" data-open="overdrive">OPEN DEV CORE</button>':''}<button type="button" data-open="nimo">OPEN NIMO</button></div><pre class="runtime-block">${escapeHtml(JSON.stringify(runtimeSnapshot(os),null,2))}</pre></div>`;
 }
 
-function createSoundEngine(storage){
-  let context=null;
-  let enabled=storage.get('sound',true)&&storage.get('sfxEnabled',true);
-  let volume=Math.max(0,Math.min(1,Number(storage.get('masterVolume',80))/100));
-  const supported=!!(window.AudioContext||window.webkitAudioContext);
+function resolveMasterGain(storage){
+  const stored=storage.get('masterVolume',null);
+  if(typeof stored==='number'&&Number.isFinite(stored))return Math.max(0,Math.min(1,stored/100));
+  const legacy=Number(storage.get('musicVolume',0.16));
+  return Math.max(0,Math.min(1,legacy/0.4));
+}
 
-  function ensure(){
+function createSoundEngine(storage,ArcadeOS){
+  const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+  const supported=Boolean(AudioContextClass);
+  let enabledOverride=null;
+  let volumeOverride=null;
+
+  function getContext(){
     if(!supported)return null;
-    if(!context)context=new(window.AudioContext||window.webkitAudioContext)();
-    if(context.state==='suspended')context.resume().catch(()=>{});
-    return context;
+    if(typeof ArcadeOS?.getAudioContext==='function')return ArcadeOS.getAudioContext();
+    if(!window.__arcadeSharedAudioCtx||window.__arcadeSharedAudioCtx.state==='closed'){
+      window.__arcadeSharedAudioCtx=new AudioContextClass();
+    }
+    return window.__arcadeSharedAudioCtx;
   }
 
-  function tone(f=440,d=.08,t='sine',g=.035,delay=0){
-    if(!enabled||volume<=0.001)return;
-    const c=ensure();
-    if(!c)return;
-    const scaledGain=Math.max(0.0002,g*(0.35+volume*0.9));
-    const o=c.createOscillator(),a=c.createGain();
-    o.type=t;
-    o.frequency.value=f;
-    a.gain.setValueAtTime(.0001,c.currentTime+delay);
-    a.gain.linearRampToValueAtTime(scaledGain,c.currentTime+delay+.01);
-    a.gain.exponentialRampToValueAtTime(.0001,c.currentTime+delay+d);
-    o.connect(a).connect(c.destination);
-    o.start(c.currentTime+delay);
-    o.stop(c.currentTime+delay+d+.02);
+  function isSfxEnabled(){
+    const sfxFlag=storage.get('sfxEnabled',null);
+    if(typeof sfxFlag==='boolean')return sfxFlag;
+    if(enabledOverride!==null)return enabledOverride;
+    return Boolean(storage.get('sound',true));
+  }
+
+  function currentVolume(){
+    const pct=storage.get('masterVolume',null);
+    if(typeof pct==='number'&&Number.isFinite(pct))return Math.max(0,Math.min(1,pct/100));
+    if(volumeOverride!==null)return volumeOverride;
+    return resolveMasterGain(storage);
+  }
+
+  function scheduleTone(ctx,f=440,d=.08,t='square',g=.12,delay=0,endFreq=null){
+    const vol=currentVolume();
+    if(vol<=0.001)return;
+    const peak=Math.max(0.0005,Math.min(0.32,g*vol));
+    const start=ctx.currentTime+0.004+delay;
+    const osc=ctx.createOscillator();
+    const amp=ctx.createGain();
+    osc.type=t;
+    osc.frequency.setValueAtTime(f,start);
+    if(endFreq&&endFreq>0){
+      osc.frequency.exponentialRampToValueAtTime(endFreq,start+d);
+    }
+    amp.gain.setValueAtTime(0.0001,start);
+    amp.gain.linearRampToValueAtTime(peak,start+0.008);
+    amp.gain.exponentialRampToValueAtTime(0.0001,start+d);
+    osc.connect(amp).connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start+d+0.02);
+  }
+
+  const PATCHES={
+    click:[[740,.032,'square',.075,0,920]],
+    blip:[[680,.038,'square',.085,0,880]],
+    select:[[523.25,.045,'square',.095,0],[783.99,.055,'triangle',.105,.038]],
+    menu:[[523.25,.045,'square',.095,0],[783.99,.06,'triangle',.105,.04]],
+    launch:[[329.63,.055,'square',.11,0],[493.88,.06,'square',.11,.048],[659.25,.09,'triangle',.13,.096]],
+    confirm:[[523.25,.06,'square',.12,0],[659.25,.065,'square',.12,.055],[1046.5,.11,'triangle',.14,.11]],
+    score:[[987.77,.055,'square',.135,0],[1318.51,.11,'square',.145,.05]],
+    lineclear:[[523.25,.055,'square',.13,0],[659.25,.055,'square',.13,.05],[783.99,.06,'square',.135,.10],[1046.5,.13,'square',.15,.155]],
+    hit:[[280,.05,'square',.125,0,125]],
+    gameover:[[392,.085,'square',.13,0],[329.63,.085,'square',.13,.08],[261.63,.095,'sawtooth',.125,.16],[196,.18,'sawtooth',.13,.25]]
+  };
+
+  async function play(name='confirm',options={}){
+    if(!supported)return false;
+    if(!options.force&&!isSfxEnabled())return false;
+    const vol=currentVolume();
+    if(vol<=0.001)return false;
+    const ctx=getContext();
+    if(!ctx)return false;
+    if(ctx.state==='suspended'){
+      try{await ctx.resume();}catch{return false;}
+    }
+    const notes=PATCHES[name]||PATCHES.confirm;
+    notes.forEach(args=>scheduleTone(ctx,...args));
+    return true;
   }
 
   return{
     supported,
-    get enabled(){return enabled},
-    get volume(){return volume},
-    setEnabled:v=>{enabled=Boolean(v)},
-    setVolume:v=>{volume=Math.max(0,Math.min(1,Number(v)||0))},
-    play:n=>{
-      const m={
-        launch:[[220,.06,'square'],[440,.08,'sine',.03,.05]],
-        confirm:[[440,.07,'sine'],[660,.1,'sine',.03,.07]],
-        score:[[740,.06,'square'],[988,.07,'square',.028,.045]],
-        hit:[[150,.045,'sawtooth']],
-        blip:[[520,.04,'square',.025]],
-        select:[[620,.05,'triangle',.03]],
-        gameover:[[300,.1,'sine'],[180,.18,'sawtooth',.025,.1]]
-      };
-      (m[n]||m.confirm).forEach(x=>tone(...x));
-    }
+    get context(){return getContext()},
+    get enabled(){return isSfxEnabled()},
+    get volume(){return currentVolume()},
+    setEnabled:v=>{enabledOverride=Boolean(v);},
+    setVolume:v=>{volumeOverride=Math.max(0,Math.min(1,Number(v)||0));},
+    unlock:async()=>{
+      const ctx=getContext();
+      if(ctx&&ctx.state==='suspended'){try{await ctx.resume();}catch{}}
+      return ctx;
+    },
+    play
   };
 }
 
@@ -200,12 +249,12 @@ function initBlockDrop(w,audio,bus){
         y++;
       }
     }
-    if(cleared)audio.play('score');else audio.play('blip');
+    if(cleared)audio.play('lineclear');else audio.play('blip');
     if(scoreNode)scoreNode.textContent=String(lines);
     piece=create();
     if(collide()){run=false;finish();}
   }
-  function move(d){if(!collide(d)){piece.x+=d;draw();}}
+  function move(d){if(!collide(d)){piece.x+=d;audio.play('click');draw();}}
   function drop(){if(!collide(0,1))piece.y++;else merge();}
   function hardDrop(){
     while(!collide(0,1))piece.y++;
@@ -249,7 +298,7 @@ function initBlockDrop(w,audio,bus){
 
   const cmd=e=>{
     if(e.detail?.gameId!=='blockdrop')return;
-    if(e.detail.modifier==='clear_board'){board=board.map(r=>r.map(()=>0));audio.play('confirm');draw();}
+    if(e.detail.modifier==='clear_board'){board=board.map(r=>r.map(()=>0));audio.play('lineclear');draw();}
     if(e.detail.modifier==='next_piece_debug'){piece=create('I');draw();}
   };
   bus.addEventListener('cheat:command',cmd);
@@ -333,7 +382,7 @@ function initVoidInvaders(w,audio,bus){
 
   const cmd=e=>{
     if(e.detail?.gameId==='voidinvaders'&&e.detail.modifier==='next_wave'){
-      wave++;enemies=spawn();enemyShots=[];audio.play('confirm');
+      wave++;enemies=spawn();enemyShots=[];audio.play('lineclear');
     }
   };
   bus.addEventListener('cheat:command',cmd);
@@ -382,7 +431,7 @@ function initVoidInvaders(w,audio,bus){
       score+=50;
       enemies=spawn();
       enemyShots=[];
-      audio.play('confirm');
+      audio.play('lineclear');
       notify(`WAVE ${wave} // FORMATION INBOUND`);
     }
     if(scoreNode)scoreNode.textContent=String(score);
@@ -566,6 +615,7 @@ function runtimeSnapshot(os){
     openWindows:document.querySelectorAll('.os-window').length,
     online:navigator.onLine,
     embedded:Boolean(os.embed?.isEmbedded),
+    coreEmbed:Boolean(os.embed?.isCoreEmbed),
     viewport:[innerWidth,innerHeight],
     audio:os.audio?.supported||false,
     fpsCap:os.loopGuard?.getFpsCap?.()||'60',
