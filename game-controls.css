@@ -34,9 +34,9 @@
   .snake-board,.exp-game canvas{width:min(420px,100%,calc(100vh - 320px));height:auto;aspect-ratio:1}
   .snake-meta,.exp-game__meta{gap:10px;font-size:.63rem}
   .snake-meta .primary,.exp-game__meta .primary{margin-top:0;padding:8px 12px;font-size:.64rem}
-  .audio-hud{right:10px;bottom:74px}
-  .audio-hud__trigger{width:42px;height:42px;font-size:.95rem}
-  .audio-hud__panel{width:min(246px,calc(100vw - 72px))}
+  .audio-hud{right:54px;top:9px;bottom:auto;align-items:flex-start}
+  .audio-hud__trigger{width:36px;height:36px;font-size:.88rem}
+  .audio-hud__panel{position:fixed;top:52px;right:10px;width:min(246px,calc(100vw - 20px))}
 }
 @media(max-width:420px){
   .touch-dpad{width:126px;height:120px;gap:4px}

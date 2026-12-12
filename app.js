@@ -87,9 +87,11 @@ function openApp(id){
   n.dataset.app=id;
   n.querySelector('.window-title').textContent=app.title;
   n.querySelector('.window-content').innerHTML=app.render();
-  windowOffset=(windowOffset+24)%120;
-  n.style.left=`calc(50% + ${windowOffset}px)`;
-  n.style.top=`calc(48% + ${windowOffset/3}px)`;
+  const mobileView=window.innerWidth<=760;
+  if(!mobileView)windowOffset=(windowOffset+24)%120;
+  const ox=mobileView?0:windowOffset;
+  n.style.left=`calc(50% + ${ox}px)`;
+  n.style.top=mobileView?'46%':`calc(48% + ${ox/3}px)`;
   layer.appendChild(n);
   focusWindow(n);
   enableDrag(n);

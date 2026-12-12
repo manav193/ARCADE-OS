@@ -53,7 +53,7 @@
       .filter(win => isGameWindow(win) && !win.classList.contains('is-min') && win.isConnected);
     return windows.sort((a, b) => (Number(b.style.zIndex) || 0) - (Number(a.style.zIndex) || 0))[0] || null;
   };
-  const inferOwner = () => runningOwner || activeWindow();
+  const inferOwner = () => runningOwner;
   const isPaused = owner =>
     !owner ||
     !owner.isConnected ||
