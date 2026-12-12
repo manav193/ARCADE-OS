@@ -4,7 +4,10 @@
   const nativeAdd = global.addEventListener.bind(global);
   const nativeRemove = global.removeEventListener.bind(global);
   const records = new WeakMap();
+  const activeRegistrations = new Set();
   const GAME_SELECTOR = '[data-game], [data-exp-game]';
+  let explicitOwner = null;
+  let lastDispatchedKey = null;
 
   const captureValue = options => typeof options === 'boolean' ? options : Boolean(options?.capture);
   const isEditable = target => target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
@@ -13,6 +16,7 @@
     .sort((a,b) => (Number(a.style.zIndex) || 0) - (Number(b.style.zIndex) || 0));
   const activeWindow = () => visibleWindows().at(-1) || null;
   const registrationOwner = () => {
+    if (explicitOwner?.isConnected && explicitOwner.querySelector(GAME_SELECTOR)) return explicitOwner;
     const win = activeWindow();
     return win?.querySelector(GAME_SELECTOR) ? win : null;
   };
@@ -26,17 +30,25 @@
     if(!owner) return nativeAdd(type, listener, options);
 
     const capture = captureValue(options);
+    const entry = { type, capture, owner, wrapped: null };
     const wrapped = event => {
-      if(!owner.isConnected) return;
+      if(!owner.isConnected) {
+        activeRegistrations.delete(entry);
+        return;
+      }
       if(type === 'keyup') return listenerCall(listener, event);
-      if(document.hidden || owner.classList.contains('is-min') || isEditable(event.target)) return;
+      if(document.hidden || owner.classList.contains('is-min') || owner.classList.contains('is-paused') || isEditable(event.target)) return;
       if(activeWindow() !== owner) return;
+      if(event.ctrlKey || event.metaKey || event.altKey) return;
+      lastDispatchedKey = { key: event.key, app: owner.dataset.app || null, time: Date.now() };
       return listenerCall(listener, event);
     };
+    entry.wrapped = wrapped;
 
     const list = records.get(listener) || [];
-    list.push({type, capture, wrapped});
+    list.push(entry);
     records.set(listener, list);
+    activeRegistrations.add(entry);
     return nativeAdd(type, wrapped, options);
   };
 
@@ -45,20 +57,69 @@
     const list = records.get(listener);
     const index = list?.findIndex(record => record.type === type && record.capture === capture) ?? -1;
     if(index < 0) return nativeRemove(type, listener, options);
-    const [{wrapped}] = list.splice(index, 1);
+    const [removed] = list.splice(index, 1);
+    activeRegistrations.delete(removed);
     if(!list.length) records.delete(listener);
-    return nativeRemove(type, wrapped, options);
+    return nativeRemove(type, removed.wrapped, options);
   };
 
+  function pruneDisconnected() {
+    for (const entry of activeRegistrations) {
+      if (!entry.owner?.isConnected) activeRegistrations.delete(entry);
+    }
+  }
+
   const api = Object.freeze({
-    version: 1,
+    version: 2,
     getActiveWindow: activeWindow,
     getActiveGame(){
       const win = activeWindow();
       return win?.querySelector(GAME_SELECTOR)?.dataset.game || win?.querySelector(GAME_SELECTOR)?.dataset.expGame || null;
     },
     isInputAllowed(win){
-      return Boolean(win?.isConnected && !document.hidden && !win.classList.contains('is-min') && activeWindow() === win);
+      return Boolean(
+        win?.isConnected &&
+        !document.hidden &&
+        !win.classList.contains('is-min') &&
+        !win.classList.contains('is-paused') &&
+        !isEditable(document.activeElement) &&
+        activeWindow() === win
+      );
+    },
+    withOwner(win, fn){
+      const prev = explicitOwner;
+      explicitOwner = win;
+      try {
+        return fn();
+      } finally {
+        explicitOwner = prev;
+      }
+    },
+    getInspectorSnapshot(){
+      pruneDisconnected();
+      const activeWin = activeWindow();
+      const byApp = {};
+      for (const entry of activeRegistrations) {
+        const id = entry.owner?.dataset.app || 'unknown';
+        byApp[id] = (byApp[id] || 0) + 1;
+      }
+      const windows = [...document.querySelectorAll('.os-window[data-app]')].map(win => ({
+        app: win.dataset.app,
+        zIndex: Number(win.style.zIndex) || 0,
+        minimized: win.classList.contains('is-min'),
+        paused: win.classList.contains('is-paused'),
+        inputAllowed: api.isInputAllowed(win)
+      }));
+      return {
+        focusedWindow: activeWin?.dataset.app || null,
+        activeGameOwner: api.getActiveGame(),
+        editableLock: isEditable(document.activeElement),
+        documentHidden: document.hidden,
+        guardedListeners: activeRegistrations.size,
+        listenersByApp: byApp,
+        lastDispatchedKey,
+        windows
+      };
     }
   });
 

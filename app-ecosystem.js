@@ -401,10 +401,22 @@ const CATALOG_EXTENSIONS = [
       paletteEl.appendChild(el);
     });
 
+    let isDrawing = false;
+    window.addEventListener('pointerup', () => { isDrawing = false; });
+    window.addEventListener('pointercancel', () => { isDrawing = false; });
+
     for (let i = 0; i < 256; i++) {
       const cell = document.createElement('div');
       cell.className = 'cell';
-      cell.addEventListener('mousedown', () => paint(i, cell));
+      cell.style.touchAction = 'none';
+      cell.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        isDrawing = true;
+        paint(i, cell);
+      });
+      cell.addEventListener('pointerenter', () => {
+        if (isDrawing) paint(i, cell);
+      });
       gridEl.appendChild(cell);
     }
 
@@ -502,9 +514,16 @@ const CATALOG_EXTENSIONS = [
         if (k === 'C') { expr = ''; disp.textContent = '0'; return; }
         if (k === '=') {
           try {
+            if (!expr || !/^[0-9.+\-*/]+$/.test(expr)) throw new Error('Invalid');
             const res = Function('"use strict";return (' + expr + ')')();
-            disp.textContent = String(res);
-            expr = String(res);
+            if (typeof res !== 'number' || !Number.isFinite(res)) {
+              disp.textContent = 'ERR';
+              expr = '';
+            } else {
+              const formatted = String(Number(res.toFixed(8)));
+              disp.textContent = formatted;
+              expr = formatted;
+            }
           } catch {
             disp.textContent = 'ERR';
             expr = '';
@@ -827,6 +846,10 @@ export function installAppEcosystem(ArcadeOS) {
     return finish(null, `Unsupported action: ${action}`);
   });
 
+  // Refresh library when NIMO authorization state changes
+  bus.addEventListener('nimo:override-authorized', () => refreshLibrary());
+  bus.addEventListener('nimo:override-revoked', () => refreshLibrary());
+
   // Track window closes to clean up iframe resources
   bus.addEventListener('app:closed', event => {
     // In-flight counts will be cleaned when iframes are removed from DOM
@@ -1104,8 +1127,10 @@ export function installAppEcosystem(ArcadeOS) {
   function getAllLibraryItems() {
     const list = [];
     const seen = new Set();
+    const nimoAuthorized = Boolean(ArcadeOS.cheats?.authorized);
     for (const [id, app] of registry) {
       if (id === 'library') continue;
+      if ((id === 'developer' || id === 'overdrive') && !nimoAuthorized) continue;
       list.push(app);
       seen.add(id);
     }
