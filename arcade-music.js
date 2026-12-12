@@ -14,31 +14,95 @@ const GAME_MUSIC={
 export function installArcadeMusic(ArcadeOS){
   if(!ArcadeOS||ArcadeOS.music)return;
   const {bus,storage,registerApp}=ArcadeOS;
-  const service=createMusicService(storage);
+  const service=createMusicService(storage,ArcadeOS);
   ensureControlStyles();
   ensureOverdriveStyles();
 
-  registerApp({id:'music',icon:'♪',title:'ARCADE MUSIC',name:'Music Mixer',description:'Per-game procedural soundtrack and volume controls',render:()=>renderMixer(service)});
+  registerApp({
+    id:'music',
+    icon:'♪',
+    title:'ARCADE MUSIC',
+    name:'Music Mixer',
+    description:'Per-game procedural soundtrack and volume controls',
+    render:()=>renderMixer(service,storage)
+  });
 
-  bus.addEventListener('app:opened',event=>{const id=event.detail?.id;if(GAME_MUSIC[id])service.play(id)});
-  bus.addEventListener('app:closed',event=>{const id=event.detail?.id;if(GAME_MUSIC[id])service.stop(id)});
-  bus.addEventListener('game:score',event=>{const id=event.detail?.id;if(GAME_MUSIC[id])service.stop(id,true)});
+  bus.addEventListener('app:closed',event=>{
+    const id=event.detail?.id;
+    if(GAME_MUSIC[id])service.stop(id);
+  });
+  bus.addEventListener('game:score',event=>{
+    const id=event.detail?.id;
+    if(GAME_MUSIC[id])service.stop(id,true);
+  });
+  bus.addEventListener('settings:changed',event=>{
+    const key=event.detail?.key;
+    const val=event.detail?.value;
+    if(key==='masterVolume'){
+      const pct=Math.max(0,Math.min(100,Number(val)||0));
+      service.setMasterPercent(pct);
+    }else if(key==='sfxEnabled'||key==='sound'){
+      service.setSfxEnabled(Boolean(val));
+      if(key==='sound'&&!val)service.stop();
+    }else if(key==='musicEnabled'){
+      service.setEnabled(Boolean(val));
+    }
+    const mixerWin=document.querySelector('.os-window[data-app="music"]');
+    if(mixerWin)refreshMixer(mixerWin,service,storage);
+  });
+
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden&&service.activeGame)service.stop(service.activeGame,true);
+  });
 
   document.addEventListener('click',event=>{
     const restart=event.target.closest('[data-restart-game],[data-exp-restart]');
-    if(restart){const id=restart.dataset.restartGame||restart.dataset.expRestart;if(GAME_MUSIC[id])setTimeout(()=>service.play(id),0)}
-    if(event.target.closest('[data-music-toggle]')){service.setEnabled(!service.enabled);refreshMixer(event.target.closest('.os-window'),service)}
-    if(event.target.closest('[data-music-stop]')){service.stop();refreshMixer(event.target.closest('.os-window'),service)}
-    const preview=event.target.closest('[data-music-preview]');if(preview)service.play(preview.dataset.musicPreview,true);
+    if(restart){
+      const id=restart.dataset.restartGame||restart.dataset.expRestart;
+      const win=restart.closest('.os-window');
+      if(GAME_MUSIC[id]&&win&&!win.classList.contains('is-paused')){
+        window.setTimeout(()=>service.play(id),0);
+      }
+    }
+    if(event.target.closest('[data-music-toggle]')){
+      const next=!service.enabled;
+      service.setEnabled(next);
+      bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'musicEnabled',value:next}}));
+      refreshMixer(event.target.closest('.os-window'),service,storage);
+    }
+    if(event.target.closest('[data-music-sfx-toggle]')){
+      const next=!service.sfxEnabled;
+      service.setSfxEnabled(next);
+      bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'sfxEnabled',value:next}}));
+      if(next)service.playSfx('confirm');
+      refreshMixer(event.target.closest('.os-window'),service,storage);
+    }
+    if(event.target.closest('[data-music-stop]')){
+      service.stop();
+      refreshMixer(event.target.closest('.os-window'),service,storage);
+    }
+    const preview=event.target.closest('[data-music-preview]');
+    if(preview){
+      service.play(preview.dataset.musicPreview,true);
+      refreshMixer(event.target.closest('.os-window'),service,storage);
+    }
   });
+
   document.addEventListener('input',event=>{
     if(!event.target.matches('[data-music-volume]'))return;
-    service.setVolume(Number(event.target.value)/100);
-    const value=event.target.closest('.setting')?.querySelector('[data-music-volume-value]');if(value)value.textContent=`${event.target.value}%`;
+    const pct=Math.max(0,Math.min(100,Number(event.target.value)||0));
+    service.setMasterPercent(pct);
+    const value=event.target.closest('.setting')?.querySelector('[data-music-volume-value]');
+    if(value)value.textContent=`${pct}%`;
+    bus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'masterVolume',value:pct}}));
   });
+
   document.addEventListener('change',event=>{
-    if(!event.target.matches('[data-setting-sound]'))return;
-    if(!event.target.checked)service.stop();else service.setEnabled(true);
+    if(event.target.matches('[data-setting-sound],[data-setting-sfx]')){
+      const checked=event.target.checked;
+      service.setSfxEnabled(checked);
+      if(!checked&&event.target.matches('[data-setting-sound]'))service.stop();
+    }
   });
 
   ArcadeOS.music=service;
@@ -46,25 +110,168 @@ export function installArcadeMusic(ArcadeOS){
   installGameControls(ArcadeOS);
   installNimoOverdrive(ArcadeOS);
   installCheatScoreGuard(ArcadeOS);
+  ArcadeOS.embed?.announceReady?.();
 }
 
-function createMusicService(storage){
+function createMusicService(storage,ArcadeOS){
   const AudioContextClass=window.AudioContext||window.webkitAudioContext;
-  let context=null,master=null,timer=null,activeGame=null,step=0;
+  let context=null,master=null,timer=null,previewTimer=null,activeGame=null,step=0;
   let enabled=storage.get('musicEnabled',true);
-  let volume=Math.max(0,Math.min(1,storage.get('musicVolume',.16)));
-  function ensure(){if(!AudioContextClass)return null;if(!context){context=new AudioContextClass();master=context.createGain();master.gain.value=volume;master.connect(context.destination)}if(context.state==='suspended')context.resume().catch(()=>{});return context}
-  function note(midi,start,duration,type,gain){const ctx=ensure();if(!ctx||!master)return;const osc=ctx.createOscillator(),env=ctx.createGain();osc.type=type;osc.frequency.value=440*Math.pow(2,(midi-69)/12);env.gain.setValueAtTime(.0001,start);env.gain.exponentialRampToValueAtTime(gain,start+.015);env.gain.exponentialRampToValueAtTime(.0001,start+duration);osc.connect(env).connect(master);osc.start(start);osc.stop(start+duration+.03)}
-  function schedule(){if(!enabled||!activeGame||!GAME_MUSIC[activeGame])return;const ctx=ensure();if(!ctx)return;const track=GAME_MUSIC[activeGame],speed=window.ArcadeOS?.cheats?.getSpeedScale?.()||1,beat=(60/track.bpm)/speed,now=ctx.currentTime+.025,index=step%track.bass.length;note(track.bass[index],now,beat*.78,'triangle',.18);note(track.lead[index],now+beat*.5,beat*.34,track.wave,.075);if(index%2===0)note(track.bass[index]+12,now,beat*.12,'square',.025);step++}
-  function play(gameId,preview=false){if(!GAME_MUSIC[gameId])return;activeGame=gameId;step=0;clearInterval(timer);if(!enabled||!storage.get('sound',true))return;schedule();const speed=window.ArcadeOS?.cheats?.getSpeedScale?.()||1;timer=setInterval(schedule,((60/GAME_MUSIC[gameId].bpm)*1000)/speed);if(preview)setTimeout(()=>{if(activeGame===gameId)stop(gameId)},8000);storage.set('lastMusicTrack',gameId)}
-  function stop(gameId=null,fade=false){if(gameId&&activeGame!==gameId)return;clearInterval(timer);timer=null;if(fade&&master&&context){const now=context.currentTime;master.gain.cancelScheduledValues(now);master.gain.setValueAtTime(Math.max(master.gain.value,.0001),now);master.gain.exponentialRampToValueAtTime(.0001,now+.35);setTimeout(()=>{if(master)master.gain.value=volume},400)}activeGame=null}
-  function setEnabled(value){enabled=Boolean(value);storage.set('musicEnabled',enabled);if(!enabled)stop()}
-  function setVolume(value){volume=Math.max(0,Math.min(1,value));storage.set('musicVolume',volume);if(master&&context)master.gain.setTargetAtTime(volume,context.currentTime,.03)}
-  return{supported:Boolean(AudioContextClass),get enabled(){return enabled},get volume(){return volume},get activeGame(){return activeGame},tracks:GAME_MUSIC,play,stop,setEnabled,setVolume};
+  let sfxEnabled=storage.get('sfxEnabled',storage.get('sound',true));
+  const initialPct=(()=>{
+    const storedPct=storage.get('masterVolume',null);
+    if(typeof storedPct==='number'&&Number.isFinite(storedPct))return Math.max(0,Math.min(100,storedPct));
+    const legacy=Number(storage.get('musicVolume',0.16));
+    return Math.max(0,Math.min(100,Math.round((legacy/0.4)*100)));
+  })();
+  let volume=Math.max(0,Math.min(0.4,(initialPct/100)*0.4));
+
+  if(ArcadeOS.audio){
+    ArcadeOS.audio.setEnabled(Boolean(sfxEnabled&&storage.get('sound',true)));
+    ArcadeOS.audio.setVolume?.(initialPct/100);
+  }
+
+  function ensure(){
+    if(!AudioContextClass)return null;
+    if(!context){
+      context=new AudioContextClass();
+      master=context.createGain();
+      master.gain.value=volume;
+      master.connect(context.destination);
+    }
+    if(context.state==='suspended')context.resume().catch(()=>{});
+    return context;
+  }
+
+  function note(midi,start,duration,type,gain){
+    const ctx=ensure();
+    if(!ctx||!master)return;
+    const osc=ctx.createOscillator(),env=ctx.createGain();
+    osc.type=type;
+    osc.frequency.value=440*Math.pow(2,(midi-69)/12);
+    env.gain.setValueAtTime(.0001,start);
+    env.gain.exponentialRampToValueAtTime(gain,start+.015);
+    env.gain.exponentialRampToValueAtTime(.0001,start+duration);
+    osc.connect(env).connect(master);
+    osc.start(start);
+    osc.stop(start+duration+.03);
+  }
+
+  function schedule(){
+    if(!enabled||!activeGame||!GAME_MUSIC[activeGame]||document.hidden)return;
+    const ctx=ensure();
+    if(!ctx)return;
+    const track=GAME_MUSIC[activeGame];
+    const speed=window.ArcadeOS?.cheats?.getSpeedScale?.()||1;
+    const beat=(60/track.bpm)/speed;
+    const now=ctx.currentTime+.025;
+    const index=step%track.bass.length;
+    note(track.bass[index],now,beat*.78,'triangle',.18);
+    note(track.lead[index],now+beat*.5,beat*.34,track.wave,.075);
+    if(index%2===0)note(track.bass[index]+12,now,beat*.12,'square',.025);
+    step++;
+  }
+
+  function play(gameId,preview=false){
+    if(!GAME_MUSIC[gameId])return;
+    window.clearInterval(timer);
+    window.clearTimeout(previewTimer);
+    activeGame=gameId;
+    step=0;
+    if(!enabled||!storage.get('sound',true)||volume<=0.0005)return;
+    if(master&&context){
+      master.gain.cancelScheduledValues(context.currentTime);
+      master.gain.setTargetAtTime(volume,context.currentTime,.02);
+    }
+    schedule();
+    const speed=window.ArcadeOS?.cheats?.getSpeedScale?.()||1;
+    timer=window.setInterval(schedule,((60/GAME_MUSIC[gameId].bpm)*1000)/speed);
+    if(preview){
+      previewTimer=window.setTimeout(()=>{if(activeGame===gameId)stop(gameId,true);},8000);
+    }
+    storage.set('lastMusicTrack',gameId);
+  }
+
+  function stop(gameId=null,fade=false){
+    if(gameId&&activeGame!==gameId)return;
+    window.clearInterval(timer);
+    window.clearTimeout(previewTimer);
+    timer=null;
+    previewTimer=null;
+    if(fade&&master&&context){
+      const now=context.currentTime;
+      master.gain.cancelScheduledValues(now);
+      master.gain.setValueAtTime(Math.max(master.gain.value,.0001),now);
+      master.gain.exponentialRampToValueAtTime(.0001,now+.28);
+      window.setTimeout(()=>{if(master)master.gain.value=volume;},320);
+    }
+    activeGame=null;
+  }
+
+  function setEnabled(value){
+    enabled=Boolean(value);
+    storage.set('musicEnabled',enabled);
+    if(!enabled)stop();
+  }
+
+  function setSfxEnabled(value){
+    sfxEnabled=Boolean(value);
+    storage.set('sfxEnabled',sfxEnabled);
+    storage.set('sound',sfxEnabled||enabled);
+    ArcadeOS.audio?.setEnabled(sfxEnabled);
+  }
+
+  function setVolume(value){
+    volume=Math.max(0,Math.min(1,Number(value)||0));
+    storage.set('musicVolume',volume);
+    if(master&&context)master.gain.setTargetAtTime(volume,context.currentTime,.03);
+  }
+
+  function setMasterPercent(pct){
+    const clamped=Math.max(0,Math.min(100,Math.round(Number(pct)||0)));
+    storage.set('masterVolume',clamped);
+    setVolume((clamped/100)*0.4);
+    ArcadeOS.audio?.setVolume?.(clamped/100);
+  }
+
+  function getMasterPercent(){
+    const s=storage.get('masterVolume',null);
+    if(typeof s==='number'&&Number.isFinite(s))return Math.max(0,Math.min(100,Math.round(s)));
+    return Math.max(0,Math.min(100,Math.round((volume/0.4)*100)));
+  }
+
+  function playSfx(sound='confirm'){
+    if(!sfxEnabled)return;
+    if(ArcadeOS.audio)ArcadeOS.audio.play(sound);
+  }
+
+  return{
+    supported:Boolean(AudioContextClass),
+    get enabled(){return enabled},
+    get sfxEnabled(){return sfxEnabled},
+    get volume(){return volume},
+    get masterPercent(){return getMasterPercent()},
+    get activeGame(){return activeGame},
+    tracks:GAME_MUSIC,
+    play,
+    stop,
+    playSfx,
+    setEnabled,
+    setSfxEnabled,
+    setVolume,
+    setMasterPercent
+  };
 }
 
-function renderMixer(service){return `<div class="music-shell"><div class="system-panel__hero"><span>PROCEDURAL AUDIO</span><strong>Arcade Music Mixer</strong><small>Original synthesized loops generated locally with Web Audio.</small></div><div class="settings-list"><div class="setting"><div><strong>Background music</strong><small>${service.supported?'Play a unique loop for every game':'Web Audio is unavailable'}</small></div><button data-music-toggle>${service.enabled?'DISABLE':'ENABLE'}</button></div><div class="setting"><div><strong>Music volume</strong><small data-music-volume-value>${Math.round(service.volume*100)}%</small></div><input type="range" min="0" max="40" value="${Math.round(service.volume*100)}" data-music-volume></div><div class="setting"><div><strong>Now playing</strong><small>${service.activeGame?GAME_MUSIC[service.activeGame].name:'No active game soundtrack'}</small></div><button data-music-stop>STOP</button></div></div><div class="music-track-grid">${Object.entries(GAME_MUSIC).map(([id,track])=>`<article><span>${track.bpm} BPM</span><strong>${track.name}</strong><small>${label(id)}</small><button data-music-preview="${id}">PREVIEW</button></article>`).join('')}</div></div>`}
-function refreshMixer(win,service){const host=win?.querySelector('.window-content');if(host)host.innerHTML=renderMixer(service)}
+function renderMixer(service){
+  const pct=service.masterPercent;
+  return `<div class="music-shell"><div class="system-panel__hero"><span>PROCEDURAL AUDIO</span><strong>Arcade Music Mixer</strong><small>Original synthesized chiptune loops and SFX generated locally with Web Audio.</small></div><div class="settings-list"><div class="setting"><div><strong>Background music</strong><small>${service.supported?'Play a unique loop for every game':'Web Audio is unavailable'}</small></div><button type="button" data-music-toggle>${service.enabled?'DISABLE':'ENABLE'}</button></div><div class="setting"><div><strong>Chiptune SFX</strong><small>Synthesized game collision, score and UI tones</small></div><button type="button" data-music-sfx-toggle>${service.sfxEnabled?'DISABLE':'ENABLE'}</button></div><div class="setting"><div><strong>Master volume</strong><small data-music-volume-value>${pct}%</small></div><input type="range" min="0" max="100" value="${pct}" data-music-volume></div><div class="setting"><div><strong>Now playing</strong><small>${service.activeGame?GAME_MUSIC[service.activeGame].name:'No active game soundtrack'}</small></div><button type="button" data-music-stop>STOP</button></div></div><div class="music-track-grid">${Object.entries(GAME_MUSIC).map(([id,track])=>`<article><span>${track.bpm} BPM</span><strong>${track.name}</strong><small>${label(id)}</small><button type="button" data-music-preview="${id}">PREVIEW</button></article>`).join('')}</div></div>`;
+}
+
+function refreshMixer(win,service,storage){
+  const host=win?.querySelector('.window-content');
+  if(host)host.innerHTML=renderMixer(service,storage);
+}
 function ensureControlStyles(){if(document.querySelector('link[data-game-controls-css]'))return;const link=document.createElement('link');link.rel='stylesheet';link.href='./game-controls.css';link.dataset.gameControlsCss='';document.head.appendChild(link)}
 function ensureOverdriveStyles(){if(document.querySelector('link[data-nimo-overdrive-css]'))return;const link=document.createElement('link');link.rel='stylesheet';link.href='./nimo-overdrive.css';link.dataset.nimoOverdriveCss='';document.head.appendChild(link)}
 function label(id){return id.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^(.)/,value=>value.toUpperCase())}

@@ -13,7 +13,7 @@ export function installWorkspaceSession(ArcadeOS){
   let observer=null;
 
   const clamp=(value,min,max)=>Math.min(max,Math.max(min,Number(value)||0));
-  const isRestorable=id=>ArcadeOS.registry?.has(id)&&id!=='library';
+  const isRestorable=id=>ArcadeOS.registry?.has(id)&&id!=='library'&&id!=='developer'&&id!=='overdrive';
   const snapshotWindow=win=>{
     const rect=win.getBoundingClientRect();
     return{

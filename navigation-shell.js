@@ -13,9 +13,14 @@ const NAV_GROUPS = [
 ];
 
 const FLAT_ITEMS = NAV_GROUPS.flatMap(group => group.items.map(item => ({ group: group.label, id: item[0], icon: item[1], label: item[2] })));
+const GATED_IDS = new Set(['developer', 'overdrive']);
 
 export function installNavigationShell(ArcadeOS) {
   if (!ArcadeOS || document.querySelector('[data-command-rail]')) return;
+
+  const isEmbedded = Boolean(ArcadeOS.embed?.isEmbedded) || (() => {
+    try { return window.self !== window.top; } catch { return true; }
+  })();
 
   const rail = document.createElement('aside');
   rail.className = 'command-rail';
@@ -25,12 +30,14 @@ export function installNavigationShell(ArcadeOS) {
   document.querySelector('[data-desktop]')?.appendChild(rail);
 
   const scrim = document.createElement('button');
+  scrim.type = 'button';
   scrim.className = 'command-rail-scrim';
   scrim.dataset.commandRailScrim = '';
   scrim.setAttribute('aria-label', 'Close navigation');
   document.querySelector('[data-desktop]')?.appendChild(scrim);
 
   const mobileToggle = document.createElement('button');
+  mobileToggle.type = 'button';
   mobileToggle.className = 'command-rail-toggle';
   mobileToggle.dataset.commandRailToggle = '';
   mobileToggle.setAttribute('aria-label', 'Toggle ArcadeOS navigation');
@@ -48,6 +55,12 @@ export function installNavigationShell(ArcadeOS) {
     const toggle = event.target.closest('[data-command-rail-toggle],[data-command-rail-collapse]');
     if (toggle) {
       setCollapsed(!rail.classList.contains('is-collapsed'));
+      return;
+    }
+
+    if (event.target.closest('[data-command-rail-search-trigger]') && rail.classList.contains('is-collapsed')) {
+      setCollapsed(false);
+      rail.querySelector('[data-rail-search]')?.focus();
       return;
     }
 
@@ -87,17 +100,24 @@ export function installNavigationShell(ArcadeOS) {
   });
 
   document.addEventListener('keydown', event => {
-    const editable = event.target.matches('input,textarea,[contenteditable="true"]');
-    if (!editable && event.key === '/' && !event.ctrlKey && !event.metaKey) {
+    if (event.defaultPrevented) return;
+    const editable = event.target instanceof Element && event.target.matches('input,textarea,select,[contenteditable="true"]');
+    const activeGame = ArcadeOS.inputGuard?.getActiveGame?.();
+    const gameRunning = Boolean(activeGame && ArcadeOS.controls?.getSession?.(activeGame)?.state === 'running');
+
+    if (!editable && !gameRunning && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
-      if (matchMedia('(max-width: 860px)').matches) setCollapsed(false);
+      if (rail.classList.contains('is-collapsed')) setCollapsed(false, false);
       rail.querySelector('[data-rail-search]')?.focus();
+      return;
     }
-    if (event.altKey && /^[1-6]$/.test(event.key)) {
+    if (!editable && event.altKey && !event.ctrlKey && !event.metaKey && /^[1-6]$/.test(event.key)) {
       event.preventDefault();
       openFromRail(FLAT_ITEMS[Number(event.key) - 1]?.id);
+      return;
     }
     if (event.key === 'Escape' && matchMedia('(max-width: 860px)').matches && !rail.classList.contains('is-collapsed')) {
+      event.preventDefault();
       setCollapsed(true);
     }
   });
@@ -107,20 +127,27 @@ export function installNavigationShell(ArcadeOS) {
     markActive();
   });
   ArcadeOS.bus?.addEventListener('app:closed', markActive);
+  ArcadeOS.bus?.addEventListener('nimo:override-authorized', renderDynamicSections);
+  ArcadeOS.bus?.addEventListener('nimo:override-revoked', renderDynamicSections);
 
   window.addEventListener('online', updateStatus);
   window.addEventListener('offline', updateStatus);
   window.addEventListener('resize', syncResponsiveState, { passive: true });
 
-  const stored = ArcadeOS.storage?.get('commandRailCollapsed', false);
+  const stored = ArcadeOS.storage?.get('commandRailCollapsed', null);
   const mobile = matchMedia('(max-width: 860px)').matches;
-  setCollapsed(stored || mobile, false);
+  const initialCollapsed = mobile || (stored !== null ? Boolean(stored) : isEmbedded);
+  setCollapsed(initialCollapsed, false);
   renderDynamicSections();
   updateStatus();
   markActive();
 
   ArcadeOS.navigation = {
-    focusSearch: () => rail.querySelector('[data-rail-search]')?.focus(),
+    isEmbedded,
+    focusSearch: () => {
+      if (rail.classList.contains('is-collapsed')) setCollapsed(false, false);
+      rail.querySelector('[data-rail-search]')?.focus();
+    },
     open: id => openFromRail(id),
     collapse: value => setCollapsed(Boolean(value)),
     get favorites() { return [...state.favorites]; },
@@ -128,8 +155,14 @@ export function installNavigationShell(ArcadeOS) {
   };
   if (ArcadeOS.services) ArcadeOS.services.navigation = ArcadeOS.navigation;
 
+  function isAppAccessible(id) {
+    if (!id || !ArcadeOS.registry?.has(id)) return false;
+    if (GATED_IDS.has(id) && !ArcadeOS.cheats?.authorized) return false;
+    return true;
+  }
+
   function openFromRail(id) {
-    if (!id || !ArcadeOS.registry?.has(id)) return;
+    if (!isAppAccessible(id)) return;
     ArcadeOS.openApp(id);
     rememberRecent(id);
     if (matchMedia('(max-width: 860px)').matches) setCollapsed(true);
@@ -141,6 +174,12 @@ export function installNavigationShell(ArcadeOS) {
     document.body.classList.toggle('rail-collapsed', collapsed);
     document.body.classList.toggle('rail-open-mobile', !collapsed && matchMedia('(max-width: 860px)').matches);
     mobileToggle.setAttribute('aria-expanded', String(!collapsed));
+    const collapseBtn = rail.querySelector('[data-command-rail-collapse]');
+    if (collapseBtn) {
+      collapseBtn.textContent = collapsed ? '›' : '‹';
+      collapseBtn.setAttribute('aria-label', collapsed ? 'Expand navigation' : 'Collapse navigation');
+      collapseBtn.title = collapsed ? 'Expand navigation' : 'Collapse navigation';
+    }
     if (persist && !matchMedia('(max-width: 860px)').matches) ArcadeOS.storage?.set('commandRailCollapsed', collapsed);
   }
 
@@ -150,7 +189,7 @@ export function installNavigationShell(ArcadeOS) {
   }
 
   function rememberRecent(id) {
-    if (!id || !ArcadeOS.registry?.has(id) || id === 'library') return;
+    if (!isAppAccessible(id) || id === 'library') return;
     state.recents = [id, ...state.recents.filter(item => item !== id)].slice(0, 5);
     ArcadeOS.storage?.set('commandRailRecents', state.recents);
     renderDynamicSections();
@@ -179,9 +218,12 @@ export function installNavigationShell(ArcadeOS) {
   }
 
   function renderCompactList(ids, emptyText) {
-    const items = ids.map(id => FLAT_ITEMS.find(item => item.id === id)).filter(Boolean);
+    const items = ids
+      .filter(id => !GATED_IDS.has(id) || ArcadeOS.cheats?.authorized)
+      .map(id => FLAT_ITEMS.find(item => item.id === id))
+      .filter(Boolean);
     if (!items.length) return `<small class="command-rail__empty">${emptyText}</small>`;
-    return items.map(item => `<button data-rail-open="${item.id}" title="${item.label}"><span>${item.icon}</span><b>${item.label}</b><i></i></button>`).join('');
+    return items.map(item => `<button type="button" data-rail-open="${item.id}" title="${item.label}"><span>${item.icon}</span><b>${item.label}</b><i></i></button>`).join('');
   }
 
   function applySearch(raw) {
@@ -190,7 +232,12 @@ export function installNavigationShell(ArcadeOS) {
     rail.querySelector('[data-rail-clear-search]')?.toggleAttribute('hidden', !query);
     let matches = 0;
     rail.querySelectorAll('.command-rail__group[data-static-group] > button').forEach(button => {
-      const haystack = `${button.dataset.railOpen} ${button.querySelector('b')?.textContent || ''}`.toLowerCase();
+      const id = button.dataset.railOpen;
+      if (GATED_IDS.has(id) && !ArcadeOS.cheats?.authorized) {
+        button.hidden = true;
+        return;
+      }
+      const haystack = `${id} ${button.querySelector('b')?.textContent || ''}`.toLowerCase();
       const visible = !query || haystack.includes(query);
       button.hidden = !visible;
       if (visible) matches++;
@@ -214,18 +261,20 @@ export function installNavigationShell(ArcadeOS) {
   function updateStatus() {
     const online = navigator.onLine;
     const label = rail.querySelector('[data-rail-status]');
-    if (label) label.textContent = online ? 'SYSTEM ONLINE' : 'OFFLINE MODE';
+    if (label) {
+      label.textContent = !online ? 'OFFLINE MODE' : isEmbedded ? 'PORTFOLIO LINK' : 'SYSTEM ONLINE';
+    }
     rail.classList.toggle('is-offline', !online);
   }
 }
 
-function renderRail(ArcadeOS) {
+function renderRail() {
   return `
     <div class="command-rail__head">
-      <button class="command-rail__home" data-rail-home title="Show desktop"><span>A</span><b>ARCADEOS</b></button>
-      <button class="command-rail__collapse" data-command-rail-collapse aria-label="Collapse navigation">‹</button>
+      <button type="button" class="command-rail__home" data-rail-home title="Show desktop"><span>A</span><b>ARCADEOS</b></button>
+      <button type="button" class="command-rail__collapse" data-command-rail-collapse aria-label="Collapse navigation">‹</button>
     </div>
-    <label class="command-rail__search">
+    <label class="command-rail__search" data-command-rail-search-trigger>
       <span>⌕</span><input data-rail-search placeholder="Search apps" autocomplete="off" aria-label="Search ArcadeOS apps">
       <button type="button" data-rail-clear-search hidden aria-label="Clear search">×</button>
       <kbd>/</kbd>
@@ -241,7 +290,7 @@ function renderRail(ArcadeOS) {
         <section class="command-rail__group" data-static-group>
           <p>${group.label}</p>
           ${group.items.map(([id, icon, label], index) => `
-            <button data-rail-open="${id}" aria-pressed="false" title="${label}${group.label === 'PLAY' ? ` · Alt+${index + 1}` : ''}">
+            <button type="button" data-rail-open="${id}" aria-pressed="false" title="${label}${group.label === 'PLAY' ? ` · Alt+${index + 1}` : ''}">
               <span>${icon}</span><b>${label}</b><i></i><em data-rail-favorite="${id}" role="button" tabindex="-1">★</em>
             </button>
           `).join('')}
