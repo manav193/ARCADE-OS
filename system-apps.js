@@ -1,6 +1,6 @@
 const UI_SKINS = [
-  { id: 'neon', name: 'Neon Cyber', badge: 'MODERN', desc: 'Sleek dark glass & cyan neon glow' },
-  { id: 'classic-retro', name: 'Classic 80s Cabinet', badge: '1980s', desc: 'Beveled pixel marquee, amber & CRT green' }
+  { id: 'neon', name: 'Neon Cyber', badge: 'DEFAULT', desc: 'Sleek dark glass & cyan neon glow' },
+  { id: 'classic-retro', name: 'Classic 80s Cabinet', badge: '1980s', desc: 'Pure-black slate, CRT phosphor green & silver pixel borders' }
 ];
 
 const THEMES = [
@@ -35,7 +35,8 @@ export function installSystemApps(ArcadeOS) {
   }
 
   function renderSettings() {
-    const currentSkin = storage.get('uiSkin', 'neon') === 'classic-retro' ? 'classic-retro' : 'neon';
+    const activeSkinVal = ArcadeOS.getSkin ? ArcadeOS.getSkin() : storage.get('uiSkin', 'neon');
+    const currentSkin = activeSkinVal === 'classic-retro' ? 'classic-retro' : 'neon';
     const currentTheme = storage.get('theme', '');
     const masterVol = resolveMasterVolume();
     const sfxEnabled = storage.get('sfxEnabled', storage.get('sound', true));
@@ -443,7 +444,14 @@ function handleSystemClick(event, ArcadeOS, eventLog, renderSettings) {
 
 function applyPreferences(ArcadeOS) {
   const { storage } = ArcadeOS;
-  const skin = storage.get('uiSkin', 'neon') === 'classic-retro' ? 'classic-retro' : 'neon';
+  if (localStorage.getItem('arcadeos:uiSkin') === null) {
+    storage.set('uiSkin', 'neon');
+  }
+  const urlHasSkin = new URLSearchParams(window.location.search).get('skin') === 'classic-retro' ||
+    new URLSearchParams(window.location.search).get('uiSkin') === 'classic-retro';
+  const skin = urlHasSkin
+    ? 'classic-retro'
+    : (storage.get('uiSkin', 'neon') === 'classic-retro' ? 'classic-retro' : 'neon');
   if (ArcadeOS.applySkin) ArcadeOS.applySkin(skin, false);
   else document.body.dataset.uiSkin = skin;
   const theme = storage.get('theme','');

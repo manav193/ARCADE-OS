@@ -11,7 +11,8 @@ const initialEmbedApp=(urlParams.get('app')||urlParams.get('game')||'').trim().t
 const initialAutoStart=['1','true','yes'].includes((urlParams.get('autostart')||'').trim().toLowerCase());
 const initialEmbedBg=(urlParams.get('bg')||'transparent').trim().toLowerCase();
 const initialUrlTheme=urlParams.get('theme');
-const initialUrlSkin=urlParams.get('uiSkin')||urlParams.get('skin');
+const initialUrlSkin=urlParams.get('skin')||urlParams.get('uiSkin');
+const hasUrlSkinOverride=initialUrlSkin!==null;
 const isEmbedded=isIframe||isCoreEmbed;
 
 /* --- Unified Shared Web Audio Context & Global First-Gesture Unlocker --- */
@@ -709,12 +710,14 @@ function grid(x){
 
 function normalizeSkinId(raw){
   const v=String(raw??'').trim().toLowerCase();
-  if(['classic-retro','classic','retro','80s','cabinet','1980s'].includes(v))return 'classic-retro';
+  if(v==='classic-retro')return 'classic-retro';
   return 'neon';
 }
 
 function getCurrentUiSkin(){
-  return normalizeSkinId(document.body.dataset.uiSkin||Storage.get('uiSkin','neon'));
+  if(document.body?.dataset?.uiSkin)return normalizeSkinId(document.body.dataset.uiSkin);
+  if(hasUrlSkinOverride)return normalizeSkinId(initialUrlSkin);
+  return normalizeSkinId(Storage.get('uiSkin','neon'));
 }
 
 function syncTopbarSkinControls(){
@@ -914,9 +917,10 @@ window.addEventListener('message',event=>{
   if(data.type==='ARCADE_SYNC_THEME'){
     suppressThemeEcho=true;
     try{
-      const incomingSkin=payload.uiSkin??payload.skin??(['classic-retro','classic','retro','80s','cabinet'].includes(String(payload.theme||'').toLowerCase())?payload.theme:undefined);
-      if(incomingSkin!==undefined){
-        const nextSkin=applyUiSkin(incomingSkin,true);
+      const rawRemoteSkin=payload.uiSkin??payload.skin??(['classic-retro','retro','cabinet'].includes(String(payload.theme||'').toLowerCase())?'classic-retro':undefined);
+      if(rawRemoteSkin!==undefined){
+        const normalizedRemote=['classic-retro','classic','retro','80s','cabinet','1980s'].includes(String(rawRemoteSkin).trim().toLowerCase())?'classic-retro':'neon';
+        const nextSkin=applyUiSkin(normalizedRemote,false);
         SystemBus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'uiSkin',value:nextSkin,remote:true}}));
       }
       if(payload.theme!==undefined&&!['classic-retro','classic','retro','80s','cabinet'].includes(String(payload.theme||'').toLowerCase())){
@@ -1015,8 +1019,14 @@ const EmbedBridge=Object.freeze({
   }
 });
 
-applyUiSkin(initialUrlSkin!==null?initialUrlSkin:Storage.get('uiSkin','neon'),initialUrlSkin!==null);
-applyThemeClass(initialUrlTheme!==null?initialUrlTheme:Storage.get('theme',''),initialUrlTheme!==null);
+if(localStorage.getItem('arcadeos:uiSkin')===null){
+  Storage.set('uiSkin','neon');
+}
+const bootSkin=hasUrlSkinOverride
+  ?(normalizeSkinId(initialUrlSkin)==='classic-retro'?'classic-retro':'neon')
+  :normalizeSkinId(Storage.get('uiSkin','neon'));
+applyUiSkin(bootSkin,false);
+applyThemeClass(initialUrlTheme!==null?initialUrlTheme:Storage.get('theme',''),false);
 if(Storage.get('reduceMotion',false))document.body.classList.add('reduce-motion');
 if(Storage.get('crtEffects',false))document.body.classList.add('crt-effects');
 
