@@ -10,12 +10,195 @@ export const MAX_APP_STORAGE_QUOTA = 262144; // 256 KB aggregate per app
 export const MAX_CONCURRENT_REQUESTS = 30;
 
 export const RESERVED_IDS = new Set([
-  'library', 'terminal', 'notes', 'settings', 'about',
+  'library', 'terminal', 'notes', 'settings', 'about', 'calc', 'calculator',
   'snake', 'breakout', 'pong', 'blockdrop', 'voidinvaders', 'vectordrift',
   'developer', 'diagnostics', 'services', 'events', 'storage-inspector',
   'achievements', 'music', 'stats', 'nimo', 'overdrive', 'system',
   'constructor', 'prototype', '__proto__'
 ]);
+
+export function evaluateCyberCalc(rawExpression) {
+  if (typeof rawExpression !== 'string') return { ok: false, error: 'Error' };
+  const normalized = rawExpression
+    .replace(/\s+/g, '')
+    .replace(/[×✕xX]/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/[−–—]/g, '-')
+    .replace(/\*\*/g, '^');
+
+  if (!normalized) return { ok: true, value: '0', numeric: 0 };
+
+  const rawTokens = [];
+  let idx = 0;
+  while (idx < normalized.length) {
+    const ch = normalized[idx];
+    if ((ch >= '0' && ch <= '9') || ch === '.') {
+      let numStr = '';
+      let dotCount = 0;
+      while (idx < normalized.length) {
+        const c = normalized[idx];
+        if (c >= '0' && c <= '9') {
+          numStr += c;
+          idx++;
+        } else if (c === '.') {
+          dotCount++;
+          if (dotCount > 1) return { ok: false, error: 'Error' };
+          numStr += c;
+          idx++;
+        } else {
+          break;
+        }
+      }
+      if (numStr === '.') return { ok: false, error: 'Error' };
+      const parsed = Number(numStr);
+      if (!Number.isFinite(parsed)) return { ok: false, error: 'Error' };
+      rawTokens.push({ type: 'num', value: parsed });
+      continue;
+    }
+    if ('+-*/^%()'.includes(ch)) {
+      rawTokens.push({ type: 'op', value: ch });
+      idx++;
+      continue;
+    }
+    return { ok: false, error: 'Error' };
+  }
+
+  if (!rawTokens.length) return { ok: false, error: 'Error' };
+
+  const tokens = [];
+  for (let i = 0; i < rawTokens.length; i++) {
+    const tok = rawTokens[i];
+    if (i > 0) {
+      const prev = rawTokens[i - 1];
+      const prevIsVal = prev.type === 'num' || (prev.type === 'op' && prev.value === ')');
+      const currIsParen = tok.type === 'op' && tok.value === '(';
+      const prevIsClose = prev.type === 'op' && prev.value === ')';
+      if ((prevIsVal && currIsParen) || (prevIsClose && tok.type === 'num')) {
+        tokens.push({ type: 'op', value: '*' });
+      }
+    }
+    tokens.push(tok);
+  }
+
+  let pos = 0;
+  const peek = (offset = 0) => tokens[pos + offset] || null;
+  const consume = () => tokens[pos++] || null;
+
+  function isBinaryModuloNext() {
+    const cur = peek(0);
+    if (!cur || cur.type !== 'op' || cur.value !== '%') return false;
+    const nxt = peek(1);
+    return Boolean(nxt && (nxt.type === 'num' || (nxt.type === 'op' && nxt.value === '(')));
+  }
+
+  function parseExpression() {
+    let left = parseTerm();
+    while (pos < tokens.length) {
+      const t = peek();
+      if (!t || t.type !== 'op' || (t.value !== '+' && t.value !== '-')) break;
+      consume();
+      const right = parseTerm();
+      left = t.value === '+' ? left + right : left - right;
+    }
+    return left;
+  }
+
+  function parseTerm() {
+    let left = parseUnary();
+    while (pos < tokens.length) {
+      const t = peek();
+      if (!t || t.type !== 'op') break;
+      if (t.value === '*' || t.value === '/' || isBinaryModuloNext()) {
+        consume();
+        const right = parseUnary();
+        if (t.value === '*') {
+          left = left * right;
+        } else if (t.value === '/') {
+          if (right === 0) throw new Error('DIV_ZERO');
+          left = left / right;
+        } else {
+          if (right === 0) throw new Error('DIV_ZERO');
+          left = left % right;
+        }
+      } else {
+        break;
+      }
+    }
+    return left;
+  }
+
+  function parseUnary() {
+    const t = peek();
+    if (t && t.type === 'op' && (t.value === '+' || t.value === '-')) {
+      consume();
+      const operand = parseUnary();
+      return t.value === '-' ? -operand : operand;
+    }
+    return parsePower();
+  }
+
+  function parsePower() {
+    const base = parsePostfix();
+    const t = peek();
+    if (t && t.type === 'op' && t.value === '^') {
+      consume();
+      const exponent = parseUnary();
+      const res = Math.pow(base, exponent);
+      if (!Number.isFinite(res) || Number.isNaN(res)) throw new Error('RANGE');
+      return res;
+    }
+    return base;
+  }
+
+  function parsePostfix() {
+    let val = parsePrimary();
+    while (pos < tokens.length) {
+      const t = peek();
+      if (t && t.type === 'op' && t.value === '%' && !isBinaryModuloNext()) {
+        consume();
+        val = val / 100;
+      } else {
+        break;
+      }
+    }
+    return val;
+  }
+
+  function parsePrimary() {
+    const t = peek();
+    if (!t) throw new Error('EOF');
+    if (t.type === 'num') {
+      consume();
+      return t.value;
+    }
+    if (t.type === 'op' && t.value === '(') {
+      consume();
+      const inner = parseExpression();
+      const close = peek();
+      if (!close || close.type !== 'op' || close.value !== ')') throw new Error('PAREN');
+      consume();
+      return inner;
+    }
+    throw new Error('SYNTAX');
+  }
+
+  try {
+    const result = parseExpression();
+    if (pos !== tokens.length || typeof result !== 'number' || !Number.isFinite(result) || Number.isNaN(result)) {
+      return { ok: false, error: 'Error' };
+    }
+    const cleanZero = Object.is(result, -0) || Math.abs(result) < 1e-15 ? 0 : result;
+    let formatted;
+    if (cleanZero !== 0 && (Math.abs(cleanZero) >= 1e12 || Math.abs(cleanZero) < 1e-9)) {
+      formatted = cleanZero.toPrecision(8).replace(/\.?0+e/, 'e');
+    } else {
+      formatted = String(Number(cleanZero.toFixed(10)));
+    }
+    return { ok: true, value: formatted, numeric: Number(formatted) };
+  } catch {
+    return { ok: false, error: 'Error' };
+  }
+}
 
 export function compareSemver(v1, v2) {
   const p1 = String(v1 || '0.0.0').split('.').map(n => parseInt(n, 10) || 0);
@@ -459,84 +642,6 @@ const CATALOG_EXTENSIONS = [
   </script>
 </body>
 </html>`
-  },
-  {
-    id: 'calculator',
-    name: 'Cyber Calc',
-    title: 'CYBER CALC // SCIENTIFIC',
-    version: '1.0.0',
-    category: 'tools',
-    icon: '🖩',
-    type: 'sandboxed',
-    permissions: ['audio'],
-    author: 'ArcadeOS Labs',
-    description: 'Retro arithmetic calculator with Web Audio sound feedback.',
-    entry: `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body { margin: 0; background: #030712; color: #67e8f9; font-family: monospace; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
-    .calc { width: 220px; padding: 14px; border: 1px solid rgba(103,232,249,0.3); border-radius: 12px; background: rgba(5,10,24,0.9); box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
-    .display { width: 100%; height: 38px; box-sizing: border-box; background: #02050c; border: 1px solid rgba(103,232,249,0.2); border-radius: 8px; color: #a78bfa; font-size: 18px; text-align: right; padding: 6px 10px; margin-bottom: 12px; overflow: hidden; }
-    .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-    button { height: 38px; background: rgba(103,232,249,0.08); border: 1px solid rgba(103,232,249,0.25); border-radius: 6px; color: #fff; font-family: monospace; font-size: 14px; cursor: pointer; }
-    button:hover { background: rgba(103,232,249,0.22); color: #67e8f9; }
-    button.op { background: rgba(167,139,250,0.12); border-color: rgba(167,139,250,0.3); color: #a78bfa; }
-    button.eq { background: rgba(251,113,133,0.16); border-color: rgba(251,113,133,0.4); color: #fb7185; grid-column: span 2; }
-  </style>
-</head>
-<body>
-  <div class="calc">
-    <div class="display" id="disp">0</div>
-    <div class="keys">
-      <button class="op" data-key="C">C</button>
-      <button class="op" data-key="/">÷</button>
-      <button class="op" data-key="*">×</button>
-      <button class="op" data-key="-">-</button>
-      <button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button>
-      <button class="op" data-key="+">+</button>
-      <button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button>
-      <button class="op" data-key=".">.</button>
-      <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
-      <button data-key="0">0</button>
-      <button class="eq" data-key="=">=</button>
-    </div>
-  </div>
-  <script>
-    let expr = '';
-    const disp = document.getElementById('disp');
-    document.querySelectorAll('button').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const k = btn.dataset.key;
-        if (window.Arcade?.audio) window.Arcade.audio.play('hit').catch(() => {});
-        if (k === 'C') { expr = ''; disp.textContent = '0'; return; }
-        if (k === '=') {
-          try {
-            if (!expr || !/^[0-9.+\-*/]+$/.test(expr)) throw new Error('Invalid');
-            const res = Function('"use strict";return (' + expr + ')')();
-            if (typeof res !== 'number' || !Number.isFinite(res)) {
-              disp.textContent = 'ERR';
-              expr = '';
-            } else {
-              const formatted = String(Number(res.toFixed(8)));
-              disp.textContent = formatted;
-              expr = formatted;
-            }
-          } catch {
-            disp.textContent = 'ERR';
-            expr = '';
-          }
-          return;
-        }
-        expr += k;
-        disp.textContent = expr;
-      });
-    });
-  </script>
-</body>
-</html>`
   }
 ];
 
@@ -552,8 +657,10 @@ export function installAppEcosystem(ArcadeOS) {
   let searchQuery = '';
   let viewingAppDetail = null;
 
-  // Persisted installed extension IDs
-  const installedExtensionIds = new Set(storage.get('installedExtensions', ['pixel-art']));
+  // Persisted installed extension IDs (exclude built-in calc/calculator migration)
+  const installedExtensionIds = new Set(
+    (storage.get('installedExtensions', ['pixel-art']) || []).filter(id => id !== 'calculator' && id !== 'calc')
+  );
 
   // Hook registry to normalize all existing and future apps
   const originalRegisterApp = ArcadeOS.registerApp;
@@ -857,6 +964,373 @@ export function installAppEcosystem(ArcadeOS) {
   });
 
   registerInstalledExtensions();
+
+  /* --- Built-in Cyber Calc (calc) with Safe Parser, Delegated Clicks & Focused Keyboard Input --- */
+  const calcState = {
+    expr: '',
+    history: 'READY',
+    lastAnswer: storage.get('calcLastAnswer', null),
+    justEvaluated: false,
+    hasError: false
+  };
+
+  function formatPrettyExpression(expr) {
+    if (!expr) return '0';
+    return expr
+      .replace(/\*/g, '×')
+      .replace(/\//g, '÷')
+      .replace(/-/g, '−');
+  }
+
+  function renderCyberCalc() {
+    const displayValue = calcState.hasError ? 'Error' : formatPrettyExpression(calcState.expr);
+    const historyValue = calcState.history || (calcState.lastAnswer !== null ? `ANS = ${calcState.lastAnswer}` : 'READY');
+    const keys = [
+      ['AC', 'AC', 'danger'], ['DEL', '⌫', 'fn'], ['(', '(', 'fn'], [')', ')', 'fn'],
+      ['C', 'C', 'fn'], ['%', '%', 'fn'], ['^', '^', 'op'], ['/', '÷', 'op'],
+      ['7', '7', 'num'], ['8', '8', 'num'], ['9', '9', 'num'], ['*', '×', 'op'],
+      ['4', '4', 'num'], ['5', '5', 'num'], ['6', '6', 'num'], ['-', '−', 'op'],
+      ['1', '1', 'num'], ['2', '2', 'num'], ['3', '3', 'num'], ['+', '+', 'op'],
+      ['0', '0', 'num'], ['.', '.', 'num'], ['=', '=', 'eq']
+    ];
+
+    return `
+      <div class="cyber-calc-shell" data-cyber-calc tabindex="-1">
+        <div class="cyber-calc">
+          <div class="cyber-calc__screen">
+            <div class="cyber-calc__history" data-calc-history>${escapeHtml(historyValue)}</div>
+            <div class="cyber-calc__display ${calcState.hasError ? 'is-error' : ''}" data-calc-display>${escapeHtml(displayValue)}</div>
+          </div>
+          <div class="cyber-calc__keys" role="group" aria-label="Calculator keypad">
+            ${keys.map(([key, label, kind]) => `
+              <button type="button" class="cyber-calc__key cyber-calc__key--${kind}" data-calc-key="${escapeAttr(key)}" aria-label="${escapeAttr(label)}">${escapeHtml(label)}</button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function syncCyberCalcDom(win) {
+    const targetWin = win || document.querySelector('.os-window[data-app="calc"]');
+    if (!targetWin) return;
+    const disp = targetWin.querySelector('[data-calc-display]');
+    const hist = targetWin.querySelector('[data-calc-history]');
+    if (disp) {
+      disp.textContent = calcState.hasError ? 'Error' : formatPrettyExpression(calcState.expr);
+      disp.classList.toggle('is-error', calcState.hasError);
+    }
+    if (hist) {
+      hist.textContent = calcState.history || (calcState.lastAnswer !== null ? `ANS = ${calcState.lastAnswer}` : 'READY');
+    }
+  }
+
+  function playCalcSfx(sound) {
+    if (!permissionManager.has('calc', 'audio')) return;
+    ArcadeOS.audio?.play?.(sound);
+  }
+
+  function processCalcKey(rawKey, win = null) {
+    const key = String(rawKey || '');
+    if (!key) return;
+
+    const BINARY_OPS = ['+', '-', '*', '/', '^'];
+
+    if (key === 'AC') {
+      calcState.expr = '';
+      calcState.history = 'ALL CLEARED';
+      calcState.lastAnswer = null;
+      calcState.justEvaluated = false;
+      calcState.hasError = false;
+      storage.set('calcLastAnswer', null);
+      playCalcSfx('select');
+      syncCyberCalcDom(win);
+      return;
+    }
+
+    if (key === 'C') {
+      calcState.expr = '';
+      calcState.justEvaluated = false;
+      calcState.hasError = false;
+      calcState.history = calcState.lastAnswer !== null ? `ANS = ${calcState.lastAnswer}` : 'CLEARED';
+      playCalcSfx('select');
+      syncCyberCalcDom(win);
+      return;
+    }
+
+    if (key === 'DEL') {
+      if (calcState.hasError) {
+        calcState.expr = '';
+        calcState.hasError = false;
+        calcState.justEvaluated = false;
+        calcState.history = 'READY';
+      } else if (calcState.justEvaluated) {
+        calcState.justEvaluated = false;
+        if (calcState.expr.includes('e') || calcState.expr.length <= 1 || /^-\d$/.test(calcState.expr)) {
+          calcState.expr = '';
+        } else {
+          calcState.expr = calcState.expr.slice(0, -1);
+        }
+      } else {
+        calcState.expr = calcState.expr.slice(0, -1);
+      }
+      playCalcSfx('click');
+      syncCyberCalcDom(win);
+      return;
+    }
+
+    if (/^[0-9]$/.test(key)) {
+      if (calcState.hasError || calcState.justEvaluated) {
+        calcState.expr = '';
+        calcState.hasError = false;
+        calcState.justEvaluated = false;
+      }
+      const trailingNum = calcState.expr.match(/(?:^|[+\-*/^%(])(\d+\.?\d*|\.\d*)$/)?.[1] ?? '';
+      if (trailingNum === '0') {
+        if (key !== '0') {
+          calcState.expr = calcState.expr.slice(0, -1) + key;
+        }
+      } else if (calcState.expr.length < 48) {
+        calcState.expr += key;
+      }
+      playCalcSfx('click');
+      syncCyberCalcDom(win);
+      return;
+    }
+
+    if (key === '.') {
+      if (calcState.hasError || calcState.justEvaluated) {
+        calcState.expr = '0.';
+        calcState.hasError = false;
+        calcState.justEvaluated = false;
+        playCalcSfx('click');
+        syncCyberCalcDom(win);
+        return;
+      }
+      const trailingNum = calcState.expr.match(/(?:^|[+\-*/^%(])(\d+\.?\d*|\.\d*)$/)?.[1] ?? null;
+      if (trailingNum !== null && trailingNum.includes('.')) {
+        return;
+      }
+      const last = calcState.expr.slice(-1);
+      if (!calcState.expr || BINARY_OPS.includes(last) || last === '(') {
+        calcState.expr += '0.';
+      } else if (last === ')' || last === '%') {
+        calcState.expr += '*0.';
+      } else {
+        calcState.expr += '.';
+      }
+      playCalcSfx('click');
+      syncCyberCalcDom(win);
+      return;
+    }
+
+    if (key === '(') {
+      if (calcState.hasError || calcState.justEvaluated) {
+        calcState.expr = '(';
+        calcState.hasError = false;
+        calcState.justEvaluated = false;
+      } else if (calcState.expr.length < 48) {
+        calcState.expr += '(';
+      }
+      playCalcSfx('click');
+      syncCyberCalcDom(win);
+      return;
+    }
+
+    if (key === ')') {
+      if (calcState.hasError) {
+        calcState.expr = '';
+        calcState.hasError = false;
+        syncCyberCalcDom(win);
+        return;
+      }
+      const openCount = (calcState.expr.match(/\(/g) || []).length;
+      const closeCount = (calcState.expr.match(/\)/g) || []).length;
+      const last = calcState.expr.slice(-1);
+      if (openCount > closeCount && last && last !== '(' && !BINARY_OPS.includes(last)) {
+        calcState.justEvaluated = false;
+        calcState.expr += ')';
+        playCalcSfx('click');
+        syncCyberCalcDom(win);
+      }
+      return;
+    }
+
+    if (BINARY_OPS.includes(key) || key === '%') {
+      if (calcState.hasError) {
+        calcState.hasError = false;
+        calcState.justEvaluated = false;
+        calcState.expr = key === '-' ? '-' : '';
+        playCalcSfx('click');
+        syncCyberCalcDom(win);
+        return;
+      }
+
+      if (calcState.justEvaluated) {
+        if (calcState.lastAnswer !== null && !calcState.expr) {
+          calcState.expr = String(calcState.lastAnswer);
+        }
+        calcState.justEvaluated = false;
+      }
+
+      if (!calcState.expr) {
+        if (calcState.lastAnswer !== null) {
+          calcState.expr = String(calcState.lastAnswer) + key;
+        } else if (key === '-') {
+          calcState.expr = '-';
+        } else {
+          calcState.expr = '0' + key;
+        }
+        playCalcSfx('click');
+        syncCyberCalcDom(win);
+        return;
+      }
+
+      const last = calcState.expr.slice(-1);
+      if (last === '(') {
+        if (key === '-') {
+          calcState.expr += '-';
+          playCalcSfx('click');
+          syncCyberCalcDom(win);
+        }
+        return;
+      }
+
+      if (last === '%') {
+        if (key !== '%') {
+          calcState.expr += key;
+          playCalcSfx('click');
+          syncCyberCalcDom(win);
+        }
+        return;
+      }
+
+      if (BINARY_OPS.includes(last)) {
+        if (key === '%') return;
+        const prev = calcState.expr.slice(-2, -1);
+        if (calcState.expr === '-' || calcState.expr.endsWith('(-')) {
+          if (key === '+') {
+            calcState.expr = calcState.expr.slice(0, -1);
+            playCalcSfx('click');
+            syncCyberCalcDom(win);
+          }
+          return;
+        }
+        if (['*', '/', '^'].includes(last) && key === '-') {
+          calcState.expr += '-';
+        } else if (['*', '/', '^'].includes(prev) && last === '-') {
+          calcState.expr = calcState.expr.slice(0, -2) + key;
+        } else {
+          calcState.expr = calcState.expr.slice(0, -1) + key;
+        }
+        playCalcSfx('click');
+        syncCyberCalcDom(win);
+        return;
+      }
+
+      if (calcState.expr.length < 48) {
+        calcState.expr += key;
+        playCalcSfx('click');
+        syncCyberCalcDom(win);
+      }
+      return;
+    }
+
+    if (key === '=') {
+      if (calcState.hasError) return;
+      if (!calcState.expr) {
+        if (calcState.lastAnswer !== null) {
+          calcState.expr = String(calcState.lastAnswer);
+          calcState.justEvaluated = true;
+        }
+        playCalcSfx('confirm');
+        syncCyberCalcDom(win);
+        return;
+      }
+      const prettySource = formatPrettyExpression(calcState.expr);
+      const outcome = evaluateCyberCalc(calcState.expr);
+      calcState.history = `${prettySource} =`;
+      if (outcome.ok) {
+        calcState.expr = outcome.value;
+        calcState.lastAnswer = outcome.value;
+        calcState.justEvaluated = true;
+        calcState.hasError = false;
+        storage.set('calcLastAnswer', outcome.value);
+        playCalcSfx('confirm');
+      } else {
+        calcState.expr = '';
+        calcState.justEvaluated = false;
+        calcState.hasError = true;
+        playCalcSfx('hit');
+      }
+      syncCyberCalcDom(win);
+    }
+  }
+
+  function flashCalcButton(win, key) {
+    if (!win) return;
+    const btn = [...win.querySelectorAll('[data-calc-key]')].find(el => el.dataset.calcKey === key);
+    if (!btn) return;
+    btn.classList.add('is-pressed');
+    window.clearTimeout(btn._pressTimer);
+    btn._pressTimer = window.setTimeout(() => btn.classList.remove('is-pressed'), 120);
+  }
+
+  ArcadeOS.registerApp({
+    id: 'calc',
+    icon: '🖩',
+    title: 'CYBER CALC // SCIENTIFIC',
+    name: 'Cyber Calc',
+    version: '1.2.0',
+    category: 'tools',
+    type: 'builtin',
+    permissions: ['audio', 'storage'],
+    description: 'Scientific neon expression calculator with safe parser and keyboard support.',
+    render: () => renderCyberCalc()
+  });
+
+  document.addEventListener('click', event => {
+    const btn = event.target.closest('.os-window[data-app="calc"] [data-calc-key]');
+    if (!btn) return;
+    const win = btn.closest('.os-window[data-app="calc"]');
+    const key = btn.dataset.calcKey;
+    btn.blur?.();
+    flashCalcButton(win, key);
+    processCalcKey(key, win);
+  });
+
+  window.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (document.hidden) return;
+    if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+
+    const calcWin = document.querySelector('.os-window[data-app="calc"]');
+    if (!calcWin || !calcWin.isConnected || calcWin.classList.contains('is-min')) return;
+
+    const focusedOk = ArcadeOS.inputGuard?.isAppFocused
+      ? ArcadeOS.inputGuard.isAppFocused('calc')
+      : (ArcadeOS.windowState?.focusedApp === 'calc' || calcWin.classList.contains('is-focused'));
+    if (!focusedOk) return;
+
+    const raw = event.key;
+    let mapped = null;
+    if (/^[0-9]$/.test(raw)) mapped = raw;
+    else if (raw === '.' || raw === ',') mapped = '.';
+    else if (['+', '-', '*', '/', '(', ')', '%', '^'].includes(raw)) mapped = raw;
+    else if (raw === '×') mapped = '*';
+    else if (raw === '÷') mapped = '/';
+    else if (raw === '−') mapped = '-';
+    else if (raw === 'Enter' || raw === '=') mapped = '=';
+    else if (raw === 'Backspace' || raw === 'Delete') mapped = 'DEL';
+    else if (raw === 'Escape') mapped = 'AC';
+    else if (raw === 'c' || raw === 'C') mapped = 'C';
+
+    if (!mapped) return;
+    event.preventDefault();
+    event.stopPropagation();
+    flashCalcButton(calcWin, mapped);
+    processCalcKey(mapped, calcWin);
+  }, true);
 
   // Upgrade App Library in the Registry
   ArcadeOS.registerApp({
@@ -1175,7 +1649,10 @@ export function installAppEcosystem(ArcadeOS) {
         return true;
       });
     },
-    get: id => registry.get(id) || CATALOG_EXTENSIONS.find(e => e.id === id) || null,
+    get: id => {
+      const lookup = id === 'calculator' ? 'calc' : id;
+      return registry.get(lookup) || CATALOG_EXTENSIONS.find(e => e.id === lookup) || null;
+    },
     install: manifest => {
       const validated = validateManifest(manifest, { isExtension: true });
       if (!validated.valid) return { success: false, errors: validated.errors };

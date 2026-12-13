@@ -4,7 +4,7 @@ const NAV_GROUPS = [
     ['blockdrop', '▦', 'Block Drop'], ['voidinvaders', '⌁', 'Invaders'], ['vectordrift', '△', 'Drift']
   ]},
   { label: 'SYSTEM', items: [
-    ['library', '▦', 'Library'], ['terminal', '>_', 'Terminal'], ['stats', '▥', 'Stats'],
+    ['library', '▦', 'Library'], ['calc', '∑', 'Cyber Calc'], ['terminal', '>_', 'Terminal'], ['stats', '▥', 'Stats'],
     ['music', '♪', 'Music'], ['developer', '⌘', 'Developer'], ['settings', '⚙', 'Settings']
   ]},
   { label: 'INTELLIGENCE', items: [
@@ -105,8 +105,9 @@ export function installNavigationShell(ArcadeOS) {
     const editable = event.target instanceof Element && event.target.matches('input,textarea,select,[contenteditable="true"]');
     const activeGame = ArcadeOS.inputGuard?.getActiveGame?.();
     const gameRunning = Boolean(activeGame && ArcadeOS.controls?.getSession?.(activeGame)?.state === 'running');
+    const calcFocused = Boolean(ArcadeOS.inputGuard?.isAppFocused?.('calc') || ArcadeOS.windowState?.focusedApp === 'calc');
 
-    if (!editable && !gameRunning && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (!editable && !gameRunning && !calcFocused && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       if (rail.classList.contains('is-collapsed')) setCollapsed(false, false);
       rail.querySelector('[data-rail-search]')?.focus();

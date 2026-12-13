@@ -86,6 +86,10 @@
         activeWindow() === win
       );
     },
+    isAppFocused(appId){
+      const win = activeWindow();
+      return Boolean(win && win.dataset.app === appId && !document.hidden && !win.classList.contains('is-min'));
+    },
     withOwner(win, fn){
       const prev = explicitOwner;
       explicitOwner = win;

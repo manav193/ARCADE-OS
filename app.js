@@ -2,7 +2,7 @@ const AppRegistry=new Map(),SystemBus=new EventTarget();
 const THEME_CLASSES=['theme-violet','theme-amber','theme-emerald','theme-crimson'];
 const THEME_CYCLE=['',...THEME_CLASSES];
 const GAME_LIST=['snake','breakout','pong','blockdrop','voidinvaders','vectordrift'];
-const APP_ALIASES={neonsnake:'snake',neonbreakout:'breakout',neonpong:'pong',invaders:'voidinvaders',drift:'vectordrift',config:'settings'};
+const APP_ALIASES={neonsnake:'snake',neonbreakout:'breakout',neonpong:'pong',invaders:'voidinvaders',drift:'vectordrift',config:'settings',calculator:'calc',cybercalc:'calc'};
 
 const isIframe=(()=>{try{return window.self!==window.top}catch{return true}})();
 const urlParams=new URLSearchParams(window.location.search);
@@ -111,7 +111,7 @@ window.addEventListener('DOMContentLoaded',()=>{
 function handleClick(e){
   if(e.isTrusted){
     const clickedBtn=e.target.closest('button');
-    if(clickedBtn&&!clickedBtn.matches('[data-open],[data-rail-open],[data-sound-test],[data-setting-test-sfx],[data-touch-key]')){
+    if(clickedBtn&&!clickedBtn.matches('[data-open],[data-rail-open],[data-sound-test],[data-setting-test-sfx],[data-touch-key],[data-calc-key]')){
       const now=performance.now();
       if(now-lastClickSfxAt>40){
         lastClickSfxAt=now;
