@@ -30,7 +30,7 @@ export function installArcadeExpansion(ArcadeOS){
     }
   });
   bus.addEventListener('game:score',e=>{
-    saveScore(storage,e.detail);
+    saveScore(storage,e.detail,e);
     refreshStatsWindow(storage,registry);
   });
 
@@ -1208,9 +1208,11 @@ function initVectorDrift(w,audio,bus){
 }
 
 function recordUsage(s,id){if(!id)return;const u=s.get('usage',{});u[id]=(u[id]||0)+1;s.set('usage',u)}
-function saveScore(s,d){
+function saveScore(s,d,event=null){
   if(!d?.id)return;
-  if(window.ArcadeOS?.cheats?.shouldBlockScore?.()){
+  window.ArcadeOS?.progression?.recordScore?.(d,event);
+  const tampered=window.ArcadeOS?.services?.scoreGuard?.isTamperedScore?.(d)||window.ArcadeOS?.cheats?.shouldBlockScore?.();
+  if(tampered){
     try{sessionStorage.setItem(`arcadeos:developer-score:${d.id}`,JSON.stringify(d.score));}catch{}
     return;
   }

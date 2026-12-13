@@ -195,6 +195,7 @@ export function installNimoOverdrive(ArcadeOS){
     const fairScores=storage.get('scores',{});
     const isolatedScores=readIsolatedScores();
     const sessionState=ArcadeOS.controls?.getSession?.(game)?.state||'closed';
+    const prog=ArcadeOS.progression?.getState?.()||{xp:0,level:1,gamesPlayed:0,unlockedAchievements:[],illegalAchievements:[],auditLog:[]};
 
     return`
       <section class="overdrive-switch">
@@ -203,6 +204,23 @@ export function installNimoOverdrive(ArcadeOS){
           <strong>OVERDRIVE: ${state.enabled?'ON (SCORES ISOLATED)':'OFF (FAIR-PLAY)'}</strong>
         </div>
         <button type="button" data-overdrive-action="${state.enabled?'restore':'enable'}">${state.enabled?'RESTORE STANDARD MODE':'ENABLE OVERDRIVE'}</button>
+      </section>
+
+      <section class="overdrive-console overdrive-progression-box">
+        <div class="overdrive-title">
+          <span>PROGRESSION & UNLOCK OVERRIDE</span>
+          <b>LVL ${prog.level} · ${prog.xp} XP ${prog.devOverrideUsed?'· ILLEGAL FLAG':''}</b>
+        </div>
+        <div class="overdrive-trigger-row">
+          <button type="button" class="overdrive-btn-illegal" data-dev-unlock-max-level>UNLOCK MAX LEVEL (DEV OVERRIDE)</button>
+          <button type="button" data-dev-reset-progression>RESET PROGRESSION</button>
+          <button type="button" data-open="achievements">VIEW ACHIEVEMENTS ↗</button>
+        </div>
+        <div class="overdrive-score-audit">
+          <div><span>ILLEGAL DEV ACHIEVEMENTS</span><strong>${prog.illegalAchievements?.length||0} / 8</strong></div>
+          <div><span>GAMES PLAYED</span><strong>${prog.gamesPlayed||0} (${prog.playedGames?.length||0} DISTINCT)</strong></div>
+        </div>
+        ${prog.auditLog?.length?`<pre class="overdrive-audit-log">${escapeHtml(prog.auditLog.slice(0,5).map(e=>`${e.time.slice(11,19)} ${e.note}`).join('\n'))}</pre>`:''}
       </section>
 
       <section class="overdrive-console">
@@ -468,8 +486,8 @@ export function installNimoOverdrive(ArcadeOS){
     const emitScoreBtn=e.target.closest('[data-dev-emit-score]');
     if(emitScoreBtn&&state.authorized){
       const g=emitScoreBtn.dataset.devEmitScore;
-      bus.dispatchEvent(new CustomEvent('game:score',{detail:{id:g,score:state.testScore}}));
-      showClassifiedToast(`DISPATCHED SCORE ${state.testScore} → ${g.toUpperCase()}`);
+      bus.dispatchEvent(new CustomEvent('game:score',{detail:{id:g,score:state.testScore,devInjected:true}}));
+      showClassifiedToast(`DEV SCORE ${state.testScore} → ${g.toUpperCase()} (TAMPERED)`);
       refreshCore();
       return;
     }
@@ -479,8 +497,21 @@ export function installNimoOverdrive(ArcadeOS){
       const g=presetScoreBtn.dataset.game||state.selectedGame||'snake';
       const bonus=Number(presetScoreBtn.dataset.devPresetScore)||500;
       state.testScore+=bonus;
-      bus.dispatchEvent(new CustomEvent('game:score',{detail:{id:g,score:state.testScore}}));
-      showClassifiedToast(`DISPATCHED SCORE ${state.testScore} → ${g.toUpperCase()}`);
+      bus.dispatchEvent(new CustomEvent('game:score',{detail:{id:g,score:state.testScore,devInjected:true}}));
+      showClassifiedToast(`DEV SCORE ${state.testScore} → ${g.toUpperCase()} (TAMPERED)`);
+      refreshCore();
+      return;
+    }
+
+    if(e.target.closest('[data-dev-unlock-max-level]')&&state.authorized){
+      ArcadeOS.progression?.unlockMaxLevelDevOverride?.();
+      refreshCore();
+      return;
+    }
+
+    if(e.target.closest('[data-dev-reset-progression]')&&state.authorized){
+      ArcadeOS.progression?.reset?.();
+      showClassifiedToast('PROGRESSION RESET TO LVL 1');
       refreshCore();
       return;
     }

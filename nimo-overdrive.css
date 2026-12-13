@@ -52,6 +52,9 @@ body:not(.nimo-service-authorized) [data-rail-open="overdrive"]{display:none!imp
 .overdrive-trigger-row{display:flex;flex-wrap:wrap;gap:7px}
 .overdrive-trigger-row button,.overdrive-score-tester button{padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:rgba(103,232,249,.08);color:var(--cyan);font:700 .64rem JetBrains Mono;cursor:pointer}
 .overdrive-trigger-row button:hover,.overdrive-score-tester button:hover{background:rgba(103,232,249,.18);color:#fff}
+.overdrive-btn-illegal{border-color:rgba(251,113,133,.55)!important;background:rgba(251,113,133,.14)!important;color:#fda4af!important}
+.overdrive-btn-illegal:hover{background:rgba(251,113,133,.28)!important;color:#fff!important}
+.overdrive-audit-log{margin:0;padding:10px 12px;border:1px solid rgba(251,113,133,.25);border-radius:8px;background:#02050c;color:#fcd34d;font:500 .62rem/1.55 JetBrains Mono;max-height:110px;overflow:auto;white-space:pre-wrap}
 .overdrive-score-tester{display:grid;grid-template-columns:110px auto auto;gap:8px;align-items:center}
 .overdrive-score-audit{display:grid;grid-template-columns:1fr 1fr;gap:9px}
 .overdrive-score-audit>div{padding:10px 12px;border:1px solid rgba(255,255,255,.07);border-radius:9px;background:rgba(255,255,255,.025)}

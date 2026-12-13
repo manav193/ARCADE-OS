@@ -33,6 +33,9 @@ body.crt-effects .desktop:before{content:"";position:fixed;inset:0;z-index:989;p
 .achievement-card__head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .achievement-card__head span{color:#facc15;font-size:1.35rem}
 .achievement-card__head b{padding:3px 7px;border:1px solid rgba(250,204,21,.28);border-radius:99px;color:#fde047;font:700 .56rem JetBrains Mono}
+.achievement-card__badges{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.illegal-pill{display:inline-block;padding:2px 6px;border:1px solid rgba(251,113,133,.55);border-radius:6px;background:rgba(251,113,133,.16);color:#fda4af;font:800 .5rem/1.2 JetBrains Mono;font-style:normal;letter-spacing:.06em}
+.achievement-grid article.is-illegal{border-color:rgba(251,113,133,.48);background:rgba(251,113,133,.06)}
 .achievement-grid article.is-secret-locked{opacity:.42;border-style:dashed}
 .skin-unlock-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 .skin-unlock-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px;border:1px solid rgba(255,255,255,.08);border-radius:11px;background:rgba(255,255,255,.03)}

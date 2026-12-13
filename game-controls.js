@@ -214,7 +214,13 @@ export function installGameControls(ArcadeOS){
     ArcadeOS.music?.play(id);
     ArcadeOS.animations?.reset?.(id);
     ArcadeOS.animations?.resume?.(id);
+    if(!session.startXpAwarded){
+      session.startXpAwarded=true;
+      ArcadeOS.progression?.recordStart?.(id,session);
+    }
+    bus.dispatchEvent(new CustomEvent('game:start',{detail:{id}}));
     bus.dispatchEvent(new CustomEvent('game:started',{detail:{id}}));
+    window.dispatchEvent(new CustomEvent('game:start',{detail:{id}}));
     updateHud();
   }
 
@@ -255,6 +261,11 @@ export function installGameControls(ArcadeOS){
     ArcadeOS.music?.play(id);
     ArcadeOS.animations?.reset?.(id);
     ArcadeOS.animations?.resume?.(id);
+    if(!session.startXpAwarded){
+      session.startXpAwarded=true;
+      ArcadeOS.progression?.recordStart?.(id,session);
+      bus.dispatchEvent(new CustomEvent('game:start',{detail:{id}}));
+    }
     bus.dispatchEvent(new CustomEvent('game:restarted',{detail:{id}}));
     updateHud();
   }

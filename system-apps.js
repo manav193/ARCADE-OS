@@ -219,6 +219,14 @@ export function installSystemApps(ArcadeOS) {
     }
   }));
 
+  window.addEventListener('storage', event => {
+    if (event.key === 'arcadeos:progression') {
+      ArcadeOS.progression?.syncTopbar?.();
+      refreshSettingsWindow();
+      refreshAchievementsWindow();
+    }
+  });
+
   bus.addEventListener('nimo:override-authorized', () => refreshSettingsWindow());
   bus.addEventListener('nimo:override-revoked', () => refreshSettingsWindow());
   bus.addEventListener('settings:changed', event => {
@@ -527,7 +535,7 @@ function renderCommands() {
 }
 
 function renderAchievements(ArcadeOS) {
-  const prog = ArcadeOS.progression?.getState?.() || { xp: 0, level: 1, gamesPlayed: [], unlockedAchievements: [], unlockedSkins: ['neon', 'classic-retro'] };
+  const prog = ArcadeOS.progression?.getState?.() || { xp: 0, level: 1, gamesPlayed: 0, playedGames: [], unlockedAchievements: [], illegalAchievements: [], unlockedSkins: ['neon', 'classic-retro'], devOverrideUsed: false };
   const allAchievements = ArcadeOS.progression?.getAchievements?.() || [];
   const publicList = allAchievements.filter(a => !a.hidden);
   const hiddenList = allAchievements.filter(a => a.hidden);
@@ -541,9 +549,9 @@ function renderAchievements(ArcadeOS) {
       <div class="system-panel__hero achievements-hero">
         <div class="achievements-hero__top">
           <div>
-            <span>PLAYER PROGRESSION</span>
+            <span>PLAYER PROGRESSION ${prog.devOverrideUsed ? '<em class="illegal-pill">ILLEGAL // DEV OVERRIDE</em>' : ''}</span>
             <strong>Level ${prog.level} · ${prog.xp} XP</strong>
-            <small>${250 - xpInLevel} XP until Level ${prog.level + 1} · ${prog.unlockedAchievements.length}/${allAchievements.length} Achievements · ${prog.unlockedSkins.length}/${skins.length} Skins</small>
+            <small>${250 - xpInLevel} XP until Level ${prog.level + 1} · ${prog.gamesPlayed || 0} Runs (${prog.playedGames?.length || 0} Games) · ${prog.unlockedAchievements.length}/${allAchievements.length} Achievements · ${prog.unlockedSkins.length}/${skins.length} Skins</small>
           </div>
           <div class="achievements-level-pill">LVL ${prog.level}</div>
         </div>
@@ -554,8 +562,8 @@ function renderAchievements(ArcadeOS) {
         <h4 class="settings-section__title">PUBLIC ACHIEVEMENTS (${publicList.filter(a => a.unlocked).length}/${publicList.length})</h4>
         <div class="achievement-grid">
           ${publicList.map(a => `
-            <article class="${a.unlocked ? 'is-unlocked' : ''}">
-              <div class="achievement-card__head"><span>${a.unlocked ? a.icon || '★' : '◇'}</span><b>+${a.xp} XP</b></div>
+            <article class="${a.unlocked ? 'is-unlocked' : ''} ${a.illegal ? 'is-illegal' : ''}">
+              <div class="achievement-card__head"><span>${a.unlocked ? a.icon || '★' : '◇'}</span><div class="achievement-card__badges">${a.illegal ? '<em class="illegal-pill">ILLEGAL // DEV OVERRIDE</em>' : ''}<b>+${a.xp} XP</b></div></div>
               <strong>${escapeHtml(a.title)}</strong>
               <small>${escapeHtml(a.desc)}</small>
             </article>
@@ -567,8 +575,8 @@ function renderAchievements(ArcadeOS) {
         <h4 class="settings-section__title">HIDDEN ACHIEVEMENTS (${hiddenList.filter(a => a.unlocked).length}/${hiddenList.length})</h4>
         <div class="achievement-grid">
           ${hiddenList.map(a => a.unlocked ? `
-            <article class="is-unlocked is-secret">
-              <div class="achievement-card__head"><span>${a.icon || '★'}</span><b>+${a.xp} XP</b></div>
+            <article class="is-unlocked is-secret ${a.illegal ? 'is-illegal' : ''}">
+              <div class="achievement-card__head"><span>${a.icon || '★'}</span><div class="achievement-card__badges">${a.illegal ? '<em class="illegal-pill">ILLEGAL // DEV OVERRIDE</em>' : ''}<b>+${a.xp} XP</b></div></div>
               <strong>${escapeHtml(a.title)}</strong>
               <small>${escapeHtml(a.desc)}</small>
             </article>

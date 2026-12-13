@@ -742,7 +742,18 @@ function nativeClearTimeout(id){
 }
 
 function defaultProgressionState(){
-  return{xp:0,level:1,gamesPlayed:[],totalRuns:0,unlockedAchievements:[],unlockedSkins:['neon','classic-retro']};
+  return{
+    xp:0,
+    level:1,
+    gamesPlayed:0,
+    playedGames:[],
+    totalRuns:0,
+    unlockedAchievements:[],
+    illegalAchievements:[],
+    unlockedSkins:['neon','classic-retro'],
+    devOverrideUsed:false,
+    auditLog:[]
+  };
 }
 
 function readProgressionState(){
@@ -751,7 +762,10 @@ function readProgressionState(){
   if(!raw||typeof raw!=='object')return base;
   const xp=Math.max(0,Math.floor(Number(raw.xp)||0));
   const unlockedAchievements=Array.isArray(raw.unlockedAchievements)?[...new Set(raw.unlockedAchievements.filter(Boolean))]:[];
-  const gamesPlayed=Array.isArray(raw.gamesPlayed)?[...new Set(raw.gamesPlayed.filter(Boolean))]:[];
+  const illegalAchievements=Array.isArray(raw.illegalAchievements)?[...new Set(raw.illegalAchievements.filter(Boolean))]:[];
+  const rawPlayed=Array.isArray(raw.playedGames)?raw.playedGames:(Array.isArray(raw.gamesPlayed)?raw.gamesPlayed:[]);
+  const playedGames=[...new Set(rawPlayed.filter(Boolean))];
+  const gamesPlayedCount=Math.max(playedGames.length,Math.floor(Number(typeof raw.gamesPlayed==='number'?raw.gamesPlayed:raw.totalRuns)||0));
   const unlockedSkins=new Set(['neon','classic-retro',...(Array.isArray(raw.unlockedSkins)?raw.unlockedSkins:[])]);
   const level=Math.floor(xp/250)+1;
   if(level>=3)unlockedSkins.add('dmg-handheld');
@@ -760,10 +774,14 @@ function readProgressionState(){
   return{
     xp,
     level,
-    gamesPlayed,
-    totalRuns:Math.max(0,Math.floor(Number(raw.totalRuns)||0)),
+    gamesPlayed:gamesPlayedCount,
+    playedGames,
+    totalRuns:Math.max(gamesPlayedCount,Math.floor(Number(raw.totalRuns)||0)),
     unlockedAchievements,
-    unlockedSkins:[...unlockedSkins]
+    illegalAchievements,
+    unlockedSkins:[...unlockedSkins],
+    devOverrideUsed:Boolean(raw.devOverrideUsed||illegalAchievements.length>0),
+    auditLog:Array.isArray(raw.auditLog)?raw.auditLog.slice(0,25):[]
   };
 }
 
@@ -781,10 +799,13 @@ function syncTopbarProgression(state=readProgressionState()){
   const pct=Math.max(0,Math.min(100,Math.round((xpInLevel/250)*100)));
   if(numEl)numEl.textContent=String(state.level);
   if(fillEl)fillEl.style.width=`${pct}%`;
-  if(badge)badge.title=`Level ${state.level} · ${state.xp} XP (${250-xpInLevel} XP to LVL ${state.level+1})`;
+  if(badge){
+    badge.classList.toggle('is-dev-override',Boolean(state.devOverrideUsed));
+    badge.title=`Level ${state.level} · ${state.xp} XP (${250-xpInLevel} XP to LVL ${state.level+1})${state.devOverrideUsed?' · DEV OVERRIDE':''}`;
+  }
 }
 
-function showAchievementToast(achievement){
+function showAchievementToast(achievement,options={}){
   if(!achievement)return;
   let n=document.querySelector('.achievement-toast');
   if(!n){
@@ -797,7 +818,8 @@ function showAchievementToast(achievement){
     });
     document.body.appendChild(n);
   }
-  n.innerHTML=`<span>★</span><div><small style="display:block;color:#facc15;font-size:.55rem;letter-spacing:.12em">ACHIEVEMENT UNLOCKED · +${achievement.xp} XP</small><strong>${escapeHtml(achievement.title)}</strong></div>`;
+  const illegalTag=options.illegal?'<em class="achievement-toast__illegal">ILLEGAL // DEV</em>':'';
+  n.innerHTML=`<span>★</span><div><small style="display:block;color:#facc15;font-size:.55rem;letter-spacing:.12em">ACHIEVEMENT UNLOCKED · +${achievement.xp} XP ${illegalTag}</small><strong>${escapeHtml(achievement.title)}</strong></div>`;
   nativeClearTimeout(n._timer);
   n._timer=nativeSetTimeout(()=>n.remove(),3500);
 }
@@ -816,14 +838,41 @@ function applyMilestoneSkins(state){
   return added;
 }
 
-function grantProgression({xpGain=0,achievementIds=[],gameId=null}={}){
+function broadcastProgression(state,newlyUnlocked=[],newSkins=[]){
+  const payload={
+    xp:state.xp,
+    level:state.level,
+    xpInLevel:state.xp%250,
+    xpToNextLevel:250-(state.xp%250),
+    gamesPlayed:state.gamesPlayed,
+    playedGames:[...state.playedGames],
+    unlockedAchievements:[...state.unlockedAchievements],
+    illegalAchievements:[...state.illegalAchievements],
+    unlockedSkins:[...state.unlockedSkins],
+    devOverrideUsed:Boolean(state.devOverrideUsed),
+    newAchievements:newlyUnlocked.map(a=>a.id),
+    newSkins
+  };
+  SystemBus.dispatchEvent(new CustomEvent('progression:updated',{detail:payload}));
+  if(isIframe)postToPortfolio('ARCADE_PROGRESSION_EVENT',payload);
+}
+
+function grantProgression({xpGain=0,achievementIds=[],gameId=null,countRun=true,illegal=false,auditNote=null}={}){
   const state=readProgressionState();
   const prevSkins=[...state.unlockedSkins];
   const prevAchievements=[...state.unlockedAchievements];
+  const prevXp=state.xp;
+
   if(gameId){
-    state.totalRuns++;
-    if(!state.gamesPlayed.includes(gameId))state.gamesPlayed.push(gameId);
+    if(!state.playedGames.includes(gameId))state.playedGames.push(gameId);
+    if(countRun){
+      state.totalRuns++;
+      state.gamesPlayed=Math.max(state.gamesPlayed+1,state.playedGames.length,state.totalRuns);
+    }else{
+      state.gamesPlayed=Math.max(state.gamesPlayed,state.playedGames.length);
+    }
   }
+
   state.xp+=Math.max(0,Math.floor(Number(xpGain)||0));
   state.level=Math.floor(state.xp/250)+1;
 
@@ -833,12 +882,17 @@ function grantProgression({xpGain=0,achievementIds=[],gameId=null}={}){
     const def=ACHIEVEMENTS_CATALOG.find(a=>a.id===id);
     if(!def)return;
     state.unlockedAchievements.push(id);
+    if(illegal&&!state.illegalAchievements.includes(id)){
+      state.illegalAchievements.push(id);
+      state.devOverrideUsed=true;
+    }
     state.xp+=def.xp;
     state.level=Math.floor(state.xp/250)+1;
     newlyUnlocked.push(def);
   };
 
   achievementIds.forEach(tryUnlock);
+  if(state.playedGames.length>=4)tryUnlock('arcade_explorer');
   if(state.level>=5)tryUnlock('veteran_player');
   const newSkins=applyMilestoneSkins(state);
   if(state.level>=5&&!state.unlockedAchievements.includes('veteran_player')){
@@ -846,30 +900,107 @@ function grantProgression({xpGain=0,achievementIds=[],gameId=null}={}){
     applyMilestoneSkins(state).forEach(s=>{if(!newSkins.includes(s))newSkins.push(s);});
   }
 
+  if(auditNote){
+    state.auditLog.unshift({time:new Date().toISOString(),note:String(auditNote)});
+    state.auditLog.splice(25);
+  }
+
   writeProgressionState(state);
 
-  newlyUnlocked.forEach(def=>showAchievementToast(def));
+  newlyUnlocked.forEach(def=>showAchievementToast(def,{illegal}));
   if(newSkins.length){
     const labels=newSkins.map(id=>SKIN_CATALOG.find(s=>s.id===id)?.name||id).join(', ');
     toast(`NEW SKIN UNLOCKED // ${labels.toUpperCase()}`,{duration:3500});
   }
 
-  const changed=xpGain>0||newlyUnlocked.length>0||newSkins.length>0||prevAchievements.length!==state.unlockedAchievements.length||prevSkins.length!==state.unlockedSkins.length;
-  if(changed){
-    const payload={
-      xp:state.xp,
-      level:state.level,
-      xpInLevel:state.xp%250,
-      xpToNextLevel:250-(state.xp%250),
-      gamesPlayed:[...state.gamesPlayed],
-      unlockedAchievements:[...state.unlockedAchievements],
-      unlockedSkins:[...state.unlockedSkins],
-      newAchievements:newlyUnlocked.map(a=>a.id),
-      newSkins
-    };
-    SystemBus.dispatchEvent(new CustomEvent('progression:updated',{detail:payload}));
-    if(isIframe)postToPortfolio('ARCADE_PROGRESSION_EVENT',payload);
+  const changed=state.xp!==prevXp||Boolean(gameId)||newlyUnlocked.length>0||newSkins.length>0||prevAchievements.length!==state.unlockedAchievements.length||prevSkins.length!==state.unlockedSkins.length;
+  if(changed)broadcastProgression(state,newlyUnlocked,newSkins);
+  return state;
+}
+
+const processedScoreEvents=new WeakSet();
+const processedStartEvents=new WeakSet();
+const sessionStartAwarded=new WeakSet();
+
+function recordGameStartProgression(gameId,sessionObj=null,event=null){
+  if(event&&processedStartEvents.has(event))return null;
+  if(event)processedStartEvents.add(event);
+  if(!gameId||!GAME_LIST.includes(gameId))return null;
+  if(sessionObj&&typeof sessionObj==='object'){
+    if(sessionObj.startXpAwarded)return readProgressionState();
+    sessionObj.startXpAwarded=true;
   }
+  return grantProgression({
+    xpGain:15,
+    achievementIds:['first_quarter'],
+    gameId,
+    countRun:false,
+    auditNote:`Started ${gameId} (+15 XP)`
+  });
+}
+
+function recordGameScoreProgression(detail,event=null){
+  if(event&&processedScoreEvents.has(event))return null;
+  if(event)processedScoreEvents.add(event);
+  const id=detail?.id;
+  if(!id||!GAME_LIST.includes(id))return null;
+  const score=Math.max(0,Number(detail?.score||0));
+  const tampered=Boolean(detail?.devInjected===true||detail?.tampered===true);
+  if(tampered){
+    return readProgressionState();
+  }
+  const earnedXp=50+Math.floor(score/10);
+  const toUnlock=['first_quarter'];
+  if(id==='pacman'&&score>=150)toUnlock.push('maze_runner');
+  if(id==='blockdrop'&&score>=3)toUnlock.push('block_architect');
+  const cheats=window.ArcadeOS?.cheats;
+  if(cheats?.enabled&&score>0&&((cheats.getModifiers?.(id)?.length||0)>0||cheats.gameSpeed!==1)){
+    toUnlock.push('overdrive_pilot');
+  }
+  return grantProgression({
+    xpGain:earnedXp,
+    achievementIds:toUnlock,
+    gameId:id,
+    countRun:true,
+    auditNote:`Completed ${id} · score ${score} (+${earnedXp} XP)`
+  });
+}
+
+function unlockMaxLevelDevOverride(){
+  const state=readProgressionState();
+  const prevSkins=[...state.unlockedSkins];
+  const newlyUnlocked=[];
+  state.xp=Math.max(state.xp,24500);
+  state.level=Math.floor(state.xp/250)+1;
+  state.devOverrideUsed=true;
+
+  for(const def of ACHIEVEMENTS_CATALOG){
+    if(!state.unlockedAchievements.includes(def.id)){
+      state.unlockedAchievements.push(def.id);
+      if(!state.illegalAchievements.includes(def.id)){
+        state.illegalAchievements.push(def.id);
+      }
+      newlyUnlocked.push(def);
+    }
+  }
+  for(const skin of SKIN_CATALOG){
+    if(!state.unlockedSkins.includes(skin.id)){
+      state.unlockedSkins.push(skin.id);
+    }
+  }
+  state.auditLog.unshift({
+    time:new Date().toISOString(),
+    note:`ILLEGAL // NIMO DEV OVERRIDE: LVL ${state.level} (${state.xp} XP), +${newlyUnlocked.length} dev achievements`
+  });
+  state.auditLog.splice(25);
+  writeProgressionState(state);
+
+  const newSkins=state.unlockedSkins.filter(s=>!prevSkins.includes(s));
+  if(newlyUnlocked.length){
+    showAchievementToast({title:`ALL ACHIEVEMENTS (${newlyUnlocked.length})`,xp:0},{illegal:true});
+  }
+  toast(`DEV OVERRIDE // LVL ${state.level} & ALL SKINS UNLOCKED`,{duration:3500});
+  broadcastProgression(state,newlyUnlocked,newSkins);
   return state;
 }
 
@@ -1172,34 +1303,38 @@ window.addEventListener('message',event=>{
   }
 });
 
-SystemBus.addEventListener('game:started',clearGameToasts);
+SystemBus.addEventListener('game:started',e=>{
+  clearGameToasts();
+  const id=e.detail?.id;
+  const win=id?layer.querySelector(`.os-window[data-app="${id}"]`):null;
+  if(win&&!sessionStartAwarded.has(win)){
+    sessionStartAwarded.add(win);
+    recordGameStartProgression(id,null,e);
+  }
+});
+SystemBus.addEventListener('game:start',e=>{
+  clearGameToasts();
+  const id=e.detail?.id;
+  const win=id?layer.querySelector(`.os-window[data-app="${id}"]`):null;
+  if(win&&!sessionStartAwarded.has(win)){
+    sessionStartAwarded.add(win);
+    recordGameStartProgression(id,null,e);
+  }
+});
 SystemBus.addEventListener('game:restarted',clearGameToasts);
 SystemBus.addEventListener('game:resumed',clearGameToasts);
 SystemBus.addEventListener('app:closed',event=>{
   if(GAME_LIST.includes(event.detail?.id))clearGameToasts();
 });
 
-SystemBus.addEventListener('game:score',event=>{
-  const id=event.detail?.id;
-  const score=Math.max(0,Number(event.detail?.score||0));
-  if(id){
-    const scoreBonus=(id==='blockdrop'||id==='pong')?Math.min(180,score*12):Math.min(180,Math.floor(score/4));
-    const earnedXp=35+scoreBonus;
-    const toUnlock=['first_quarter'];
-    if(id==='pacman'&&score>=150)toUnlock.push('maze_runner');
-    if(id==='blockdrop'&&score>=3)toUnlock.push('block_architect');
-    const preState=readProgressionState();
-    const distinctGames=new Set([...preState.gamesPlayed,id]);
-    if(distinctGames.size>=4)toUnlock.push('arcade_explorer');
-    const cheats=window.ArcadeOS?.cheats;
-    if(cheats?.enabled&&score>0&&((cheats.getModifiers?.(id)?.length||0)>0||cheats.gameSpeed!==1)){
-      toUnlock.push('overdrive_pilot');
-    }
-    grantProgression({xpGain:earnedXp,achievementIds:toUnlock,gameId:id});
-  }
+const handleScoreEvent=event=>{
+  const detail=event?.detail;
+  const id=detail?.id;
+  const score=Math.max(0,Number(detail?.score||0));
+  recordGameScoreProgression(detail,event);
   nativeSetTimeout(syncTopbarSkinControls,0);
-  if(!isIframe)return;
-  const fairPlay=!window.ArcadeOS?.cheats?.shouldBlockScore?.();
+  if(!isIframe||event?.currentTarget!==SystemBus)return;
+  const fairPlay=!window.ArcadeOS?.cheats?.shouldBlockScore?.()&&detail?.devInjected!==true;
   const prevScores=Storage.get('scores',{});
   const prevBest=Number(prevScores[id]||0);
   const highScore=fairPlay?Math.max(prevBest,score):prevBest;
@@ -1210,6 +1345,17 @@ SystemBus.addEventListener('game:score',event=>{
     isNewHighScore:fairPlay&&score>prevBest,
     fairPlay
   });
+};
+
+SystemBus.addEventListener('game:score',handleScoreEvent);
+window.addEventListener('game:score',handleScoreEvent);
+window.addEventListener('game:start',e=>{
+  const id=e.detail?.id;
+  const win=id?layer.querySelector(`.os-window[data-app="${id}"]`):null;
+  if(win&&!sessionStartAwarded.has(win)){
+    sessionStartAwarded.add(win);
+    recordGameStartProgression(id,null,e);
+  }
 });
 
 SystemBus.addEventListener('pacman:ghost-hunter',()=>{
@@ -1253,14 +1399,22 @@ const ProgressionService=Object.freeze({
   getSkins:()=>SKIN_CATALOG.map(s=>({...s,unlocked:isSkinUnlocked(s.id)})),
   getAchievements:()=>{
     const st=readProgressionState();
-    return ACHIEVEMENTS_CATALOG.map(a=>({...a,unlocked:st.unlockedAchievements.includes(a.id)}));
+    return ACHIEVEMENTS_CATALOG.map(a=>({
+      ...a,
+      unlocked:st.unlockedAchievements.includes(a.id),
+      illegal:st.illegalAchievements.includes(a.id)
+    }));
   },
   isSkinUnlocked,
+  recordStart:recordGameStartProgression,
+  recordScore:recordGameScoreProgression,
+  unlockMaxLevelDevOverride,
   grant:grantProgression,
   syncTopbar:()=>syncTopbarProgression(),
   reset:()=>{
     const clean=writeProgressionState(defaultProgressionState());
     applyUiSkin('neon',true);
+    broadcastProgression(clean,[],[]);
     return clean;
   }
 });

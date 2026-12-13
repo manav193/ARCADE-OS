@@ -31,6 +31,9 @@ button,input,textarea{font:inherit}
 .level-badge:hover{border-color:var(--cyan);background:rgba(103,232,249,.14);transform:translateY(-1px)}
 .level-badge b{color:var(--cyan);letter-spacing:.06em}
 .level-badge b i{font-style:normal}
+.level-badge.is-dev-override{border-color:rgba(251,113,133,.65);background:rgba(251,113,133,.14)}
+.level-badge.is-dev-override b{color:#fda4af}
+.achievement-toast__illegal{display:inline-block;margin-left:6px;padding:1px 5px;border:1px solid rgba(251,113,133,.6);border-radius:4px;background:rgba(251,113,133,.2);color:#fda4af;font-style:normal;font-size:.5rem}
 .level-badge__bar{width:34px;height:4px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden}
 .level-badge__bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--violet));transition:width .25s ease}
 .hero{position:relative;z-index:2;width:min(620px,calc(100vw - 48px));margin:10vh 0 0 7vw}
