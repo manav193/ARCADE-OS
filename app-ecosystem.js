@@ -355,7 +355,7 @@ export function normalizeManifest(app) {
   let category = app.category;
   if (!category) {
     if (['pacman','snake','breakout','pong','blockdrop','voidinvaders','vectordrift'].includes(id)) category = 'games';
-    else if (['settings','about','customizer','sound','stats'].includes(id)) category = 'system';
+    else if (['settings','about','customizer','sound','stats','achievements'].includes(id)) category = 'system';
     else if (['developer','diagnostics','services'].includes(id)) category = 'developer';
     else if (['nimo','overdrive'].includes(id)) category = 'intelligence';
     else category = 'tools';
@@ -1618,16 +1618,23 @@ export function installAppEcosystem(ArcadeOS) {
   }
 
   function showToast(message) {
+    if (ArcadeOS.toast) {
+      ArcadeOS.toast(message, { duration: 3500 });
+      return;
+    }
+    const setNative = window.ArcadeLoopGuard?.setNativeTimeout || window.setTimeout;
+    const clearNative = window.ArcadeLoopGuard?.clearNativeTimeout || window.clearTimeout;
     let toast = document.querySelector('.system-toast');
     if (!toast) {
       toast = document.createElement('div');
       toast.className = 'system-toast';
       toast.style.cssText = 'position:fixed;right:18px;bottom:90px;z-index:999;padding:12px 15px;border:1px solid var(--line);border-radius:9px;background:rgba(5,10,24,.94);color:var(--cyan);font:700 .7rem JetBrains Mono;box-shadow:var(--shadow)';
+      toast.addEventListener('click', () => { clearNative(toast._timer); toast.remove(); });
       document.body.appendChild(toast);
     }
     toast.textContent = message;
-    clearTimeout(toast._timer);
-    toast._timer = setTimeout(() => toast.remove(), 2600);
+    clearNative(toast._timer);
+    toast._timer = setNative(() => toast.remove(), 3500);
   }
 
   function escapeHtml(str) {

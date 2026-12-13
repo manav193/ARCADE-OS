@@ -282,6 +282,8 @@
     cancelOwner,
     wake,
     withOwner: (owner, fn) => runWithOwner(owner, fn, []),
+    setNativeTimeout: (fn, delay = 0, ...args) => nativeSetTimeout(fn, delay, ...args),
+    clearNativeTimeout: id => nativeClearTimeout(id),
     setFpsCap,
     getFpsCap: () => fpsCapMode,
     stats: () => ({

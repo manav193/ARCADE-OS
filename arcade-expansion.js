@@ -108,9 +108,10 @@ const speed=()=>window.ArcadeOS?.cheats?.getSpeedScale?.()||1;
 function renderStats(s,r){
   const u=s.get('usage',{});
   const sc=s.get('scores',{});
+  const prog=window.ArcadeOS?.progression?.getState?.()||{xp:0,level:1,unlockedAchievements:[]};
   const total=Object.values(u).reduce((a,b)=>a+Number(b||0),0);
   const scoredCount=Object.values(sc).filter(v=>Number(v)>0).length;
-  return`<div class="stats-shell"><div class="metric-grid"><article><span>INSTALLED APPS</span><strong>${r.size}</strong></article><article><span>APP LAUNCHES</span><strong>${total}</strong></article><article><span>SESSIONS</span><strong>${s.get('sessions',1)}</strong></article><article><span>HIGH SCORES</span><strong>${scoredCount}</strong></article></div><div class="stats-columns"><section><div class="panel-heading"><strong>APP ACTIVITY</strong><button type="button" data-refresh-stats>REFRESH</button></div>${Object.entries(u).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([id,n])=>`<div class="stat-row"><span>${escapeHtml(id)}</span><i style="--value:${Math.min(100,n*12)}%"></i><b>${n}</b></div>`).join('')||'<p>No activity recorded yet.</p>'}</section><section><div class="panel-heading"><strong>GAME RECORDS</strong></div>${GAME_IDS.map(id=>`<div class="score-row"><span>${id.toUpperCase()}</span><b>${sc[id]||0}</b></div>`).join('')}</section></div></div>`;
+  return`<div class="stats-shell"><div class="metric-grid"><article><span>PLAYER LEVEL</span><strong>LVL ${prog.level}</strong></article><article><span>TOTAL XP</span><strong>${prog.xp}</strong></article><article><span>APP LAUNCHES</span><strong>${total}</strong></article><article><span>HIGH SCORES</span><strong>${scoredCount}</strong></article></div><div class="stats-columns"><section><div class="panel-heading"><strong>APP ACTIVITY</strong><div style="display:flex;gap:6px"><button type="button" data-open="achievements">ACHIEVEMENTS</button><button type="button" data-refresh-stats>REFRESH</button></div></div>${Object.entries(u).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([id,n])=>`<div class="stat-row"><span>${escapeHtml(id)}</span><i style="--value:${Math.min(100,n*12)}%"></i><b>${n}</b></div>`).join('')||'<p>No activity recorded yet.</p>'}</section><section><div class="panel-heading"><strong>GAME RECORDS</strong></div>${GAME_IDS.map(id=>`<div class="score-row"><span>${id.toUpperCase()}</span><b>${sc[id]||0}</b></div>`).join('')}</section></div></div>`;
 }
 
 function renderSoundPanel(s,a){
@@ -524,10 +525,14 @@ function initPacMan(w,audio,bus){
         if(g.frightened){
           g.frightened=false;
           g.eaten=true;
-          const pts=200*Math.pow(2,Math.min(3,ghostCombo++));
+          const comboIndex=ghostCombo++;
+          const pts=200*Math.pow(2,Math.min(3,comboIndex));
           score+=pts;
           popups.push({x:gx,y:gy,text:String(pts),ttl:52,color:'#67e8f9'});
           playSfx('ghostchomp');
+          if(ghostCombo>=4){
+            bus.dispatchEvent(new CustomEvent('pacman:ghost-hunter',{detail:{level,score}}));
+          }
         }else if(!cheat('pacman','infinite_lives')){
           lives--;
           playSfx('pacdeath');
@@ -1239,11 +1244,22 @@ function downloadJSON(n,d){
   window.setTimeout(()=>URL.revokeObjectURL(u),0);
 }
 function notify(t){
+  if(window.ArcadeOS?.toast){
+    window.ArcadeOS.toast(t,{kind:'exp',duration:3500,gameToast:true});
+    return;
+  }
+  const setNative=window.ArcadeLoopGuard?.setNativeTimeout||window.setTimeout;
+  const clearNative=window.ArcadeLoopGuard?.clearNativeTimeout||window.clearTimeout;
   let n=document.querySelector('.exp-toast');
-  if(!n){n=document.createElement('div');n.className='exp-toast';document.body.appendChild(n);}
+  if(!n){
+    n=document.createElement('div');
+    n.className='exp-toast';
+    n.addEventListener('click',()=>{clearNative(n._timer);n.remove();});
+    document.body.appendChild(n);
+  }
   n.textContent=t;
-  window.clearTimeout(n._timer);
-  n._timer=window.setTimeout(()=>n.remove(),2600);
+  clearNative(n._timer);
+  n._timer=setNative(()=>n.remove(),3500);
 }
 function escapeHtml(v){
   return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));

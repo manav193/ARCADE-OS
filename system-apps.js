@@ -1,6 +1,9 @@
 const UI_SKINS = [
   { id: 'neon', name: 'Neon Cyber', badge: 'DEFAULT', desc: 'Sleek dark glass & cyan neon glow' },
-  { id: 'classic-retro', name: 'Classic 80s Cabinet', badge: '1980s', desc: 'Pure-black slate, CRT phosphor green & silver pixel borders' }
+  { id: 'classic-retro', name: 'Classic 80s Cabinet', badge: 'CRT', desc: 'Pure-black slate, CRT phosphor green & silver pixel borders' },
+  { id: 'dmg-handheld', name: 'DMG Handheld', badge: 'LVL 3', desc: 'Classic olive dot-matrix handheld LCD aesthetic' },
+  { id: 'synth-gold', name: 'Synth Gold', badge: 'LVL 5', desc: 'Deep indigo & electric gold arcade aesthetic' },
+  { id: 'nimo-matrix', name: 'NIMO Matrix', badge: 'SECRET', desc: 'Pitch-black & neon-emerald NIMO terminal skin' }
 ];
 
 const THEMES = [
@@ -36,7 +39,8 @@ export function installSystemApps(ArcadeOS) {
 
   function renderSettings() {
     const activeSkinVal = ArcadeOS.getSkin ? ArcadeOS.getSkin() : storage.get('uiSkin', 'neon');
-    const currentSkin = activeSkinVal === 'classic-retro' ? 'classic-retro' : 'neon';
+    const skinList = ArcadeOS.progression?.getSkins?.() || UI_SKINS.map(s => ({ ...s, unlocked: s.id === 'neon' || s.id === 'classic-retro' }));
+    const currentSkin = skinList.some(s => s.id === activeSkinVal && s.unlocked) ? activeSkinVal : 'neon';
     const currentTheme = storage.get('theme', '');
     const masterVol = resolveMasterVolume();
     const sfxEnabled = storage.get('sfxEnabled', storage.get('sound', true));
@@ -81,13 +85,13 @@ export function installSystemApps(ArcadeOS) {
           <div class="settings-list">
             ${settingRow(
               'UI cabinet skin',
-              'Switch between Neon Cyber OS and Classic 1980s Arcade Cabinet shell',
+              'Switch skins or unlock milestone themes via XP levels & secret achievements',
               `<div class="skin-preset-controls">
                 <div class="skin-cards" role="group" aria-label="UI skin presets">
-                  ${UI_SKINS.map(s => `<button type="button" class="skin-card ${currentSkin === s.id ? 'is-active' : ''}" data-skin-preset="${s.id}"><span>${s.badge}</span><strong>${s.name}</strong></button>`).join('')}
+                  ${skinList.map(s => `<button type="button" class="skin-card ${currentSkin === s.id ? 'is-active' : ''} ${s.unlocked ? '' : 'is-locked'}" data-skin-preset="${s.id}" title="${escapeHtml(s.unlockText || s.desc || s.name)}"><span>${s.unlocked ? s.badge : `🔒 ${s.badge}`}</span><strong>${escapeHtml(s.name)}</strong></button>`).join('')}
                 </div>
                 <select data-setting-skin aria-label="UI Skin">
-                  ${UI_SKINS.map(s => `<option value="${s.id}" ${currentSkin === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}
+                  ${skinList.map(s => `<option value="${s.id}" ${currentSkin === s.id ? 'selected' : ''} ${s.unlocked ? '' : 'disabled'}>${escapeHtml(s.name)}${s.unlocked ? '' : ` (Locked: ${s.badge})`}</option>`).join('')}
                 </select>
               </div>`
             )}
@@ -187,9 +191,9 @@ export function installSystemApps(ArcadeOS) {
   });
 
   registerApp({
-    id: 'achievements', icon: '★', title: 'ACHIEVEMENTS', name: 'Achievements',
-    description: 'Local milestones from ArcadeOS activity',
-    render: () => renderAchievements(storage)
+    id: 'achievements', icon: '★', title: 'ACHIEVEMENTS & XP', name: 'Achievements',
+    description: 'Player XP, levels, public/hidden milestones and unlockable skins',
+    render: () => renderAchievements(ArcadeOS, storage)
   });
 
   registerApp({
@@ -205,22 +209,33 @@ export function installSystemApps(ArcadeOS) {
   });
 
   const eventLog = [];
-  ['system:ready','app:opened','app:closed','game:score','settings:changed','nimo:override-authorized'].forEach(type => bus.addEventListener(type, event => {
+  ['system:ready','app:opened','app:closed','game:score','settings:changed','nimo:override-authorized','progression:updated'].forEach(type => bus.addEventListener(type, event => {
     eventLog.unshift({ type, detail: event.detail || null, time: new Date().toLocaleTimeString() });
     eventLog.splice(50);
     storage.set('eventLog', eventLog);
-    trackAchievement(type, event.detail, storage);
+    if (type === 'progression:updated') {
+      refreshSettingsWindow();
+      refreshAchievementsWindow();
+    }
   }));
 
   bus.addEventListener('nimo:override-authorized', () => refreshSettingsWindow());
   bus.addEventListener('nimo:override-revoked', () => refreshSettingsWindow());
   bus.addEventListener('settings:changed', event => {
-    if (event.detail?.key === 'sound' || event.detail?.key === 'uiSkin') refreshSettingsWindow();
+    if (event.detail?.key === 'sound' || event.detail?.key === 'uiSkin') {
+      refreshSettingsWindow();
+      refreshAchievementsWindow();
+    }
   });
 
   function refreshSettingsWindow() {
     const host = document.querySelector('.os-window[data-app="settings"] .window-content');
     if (host) host.innerHTML = renderSettings();
+  }
+
+  function refreshAchievementsWindow() {
+    const host = document.querySelector('.os-window[data-app="achievements"] .window-content');
+    if (host) host.innerHTML = renderAchievements(ArcadeOS, storage);
   }
 
   document.addEventListener('change', event => handleChange(event, ArcadeOS));
@@ -237,14 +252,16 @@ export function installSystemApps(ArcadeOS) {
 }
 
 function setSkinPreference(ArcadeOS, value) {
-  const normalized = value === 'classic-retro' ? 'classic-retro' : 'neon';
-  if (ArcadeOS.applySkin) {
-    ArcadeOS.applySkin(normalized, true);
-  } else {
-    document.body.dataset.uiSkin = normalized;
-    ArcadeOS.storage.set('uiSkin', normalized);
+  const target = String(value || 'neon');
+  if (ArcadeOS.progression && !ArcadeOS.progression.isSkinUnlocked(target)) {
+    const meta = ArcadeOS.progression.getSkins().find(s => s.id === target);
+    showSystemToast(`LOCKED SKIN // ${meta?.unlockText?.toUpperCase() || 'KEEP PLAYING'}`);
+    const sel = document.querySelector('[data-setting-skin]');
+    if (sel && ArcadeOS.getSkin) sel.value = ArcadeOS.getSkin();
+    return;
   }
-  ArcadeOS.bus.dispatchEvent(new CustomEvent('settings:changed', { detail: { key: 'uiSkin', value: normalized } }));
+  const applied = ArcadeOS.applySkin ? ArcadeOS.applySkin(target, true) : target;
+  ArcadeOS.bus.dispatchEvent(new CustomEvent('settings:changed', { detail: { key: 'uiSkin', value: applied } }));
 }
 
 function setThemePreference(ArcadeOS, value) {
@@ -451,7 +468,7 @@ function applyPreferences(ArcadeOS) {
     new URLSearchParams(window.location.search).get('uiSkin') === 'classic-retro';
   const skin = urlHasSkin
     ? 'classic-retro'
-    : (storage.get('uiSkin', 'neon') === 'classic-retro' ? 'classic-retro' : 'neon');
+    : storage.get('uiSkin', 'neon');
   if (ArcadeOS.applySkin) ArcadeOS.applySkin(skin, false);
   else document.body.dataset.uiSkin = skin;
   const theme = storage.get('theme','');
@@ -509,31 +526,78 @@ function renderCommands() {
   return `<div class="command-cards"><article><code>ArcadeOS.openApp('snake')</code><span>Launch an application</span></article><article><code>ArcadeOS.loopGuard.stats()</code><span>Inspect active loops & FPS</span></article><article><code>ArcadeOS.inputGuard.getInspectorSnapshot()</code><span>Inspect keyboard input ownership</span></article><article><code>ArcadeOS.workspaceSession.getSnapshot()</code><span>Inspect workspace window state</span></article></div>`;
 }
 
-function renderAchievements(storage) {
-  const unlocked = storage.get('achievements',{});
-  const definitions = [
-    ['first-boot','FIRST BOOT','Initialize ArcadeOS'],
-    ['app-explorer','APP EXPLORER','Open five different applications'],
-    ['game-on','GAME ON','Launch an arcade game'],
-    ['high-scorer','HIGH SCORER','Record a game score'],
-    ['developer','NIMO OPERATOR','Authorize NIMO Developer Override']
-  ];
-  return `<div class="achievement-grid">${definitions.map(([id,title,desc])=>`<article class="${unlocked[id]?'is-unlocked':''}"><span>${unlocked[id]?'★':'◇'}</span><strong>${title}</strong><small>${desc}</small></article>`).join('')}</div>`;
-}
+function renderAchievements(ArcadeOS) {
+  const prog = ArcadeOS.progression?.getState?.() || { xp: 0, level: 1, gamesPlayed: [], unlockedAchievements: [], unlockedSkins: ['neon', 'classic-retro'] };
+  const allAchievements = ArcadeOS.progression?.getAchievements?.() || [];
+  const publicList = allAchievements.filter(a => !a.hidden);
+  const hiddenList = allAchievements.filter(a => a.hidden);
+  const skins = ArcadeOS.progression?.getSkins?.() || [];
+  const activeSkin = ArcadeOS.getSkin ? ArcadeOS.getSkin() : 'neon';
+  const xpInLevel = prog.xp % 250;
+  const xpPct = Math.max(0, Math.min(100, Math.round((xpInLevel / 250) * 100)));
 
-function trackAchievement(type, detail, storage) {
-  const achievements = storage.get('achievements',{});
-  const opened = storage.get('openedApps',[]);
-  achievements['first-boot'] = true;
-  if (type === 'app:opened' && detail?.id) {
-    if (!opened.includes(detail.id)) opened.push(detail.id);
-    storage.set('openedApps', opened);
-    if (opened.length >= 5) achievements['app-explorer'] = true;
-    if (['snake','breakout','pong','blockdrop','voidinvaders','vectordrift','pacman'].includes(detail.id)) achievements['game-on'] = true;
-  }
-  if (type === 'game:score' && Number(detail?.score) > 0) achievements['high-scorer'] = true;
-  if (type === 'nimo:override-authorized') achievements['developer'] = true;
-  storage.set('achievements', achievements);
+  return `
+    <div class="achievements-shell">
+      <div class="system-panel__hero achievements-hero">
+        <div class="achievements-hero__top">
+          <div>
+            <span>PLAYER PROGRESSION</span>
+            <strong>Level ${prog.level} · ${prog.xp} XP</strong>
+            <small>${250 - xpInLevel} XP until Level ${prog.level + 1} · ${prog.unlockedAchievements.length}/${allAchievements.length} Achievements · ${prog.unlockedSkins.length}/${skins.length} Skins</small>
+          </div>
+          <div class="achievements-level-pill">LVL ${prog.level}</div>
+        </div>
+        <div class="achievements-xp-track"><i style="width:${xpPct}%"></i></div>
+      </div>
+
+      <section class="settings-section">
+        <h4 class="settings-section__title">PUBLIC ACHIEVEMENTS (${publicList.filter(a => a.unlocked).length}/${publicList.length})</h4>
+        <div class="achievement-grid">
+          ${publicList.map(a => `
+            <article class="${a.unlocked ? 'is-unlocked' : ''}">
+              <div class="achievement-card__head"><span>${a.unlocked ? a.icon || '★' : '◇'}</span><b>+${a.xp} XP</b></div>
+              <strong>${escapeHtml(a.title)}</strong>
+              <small>${escapeHtml(a.desc)}</small>
+            </article>
+          `).join('')}
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h4 class="settings-section__title">HIDDEN ACHIEVEMENTS (${hiddenList.filter(a => a.unlocked).length}/${hiddenList.length})</h4>
+        <div class="achievement-grid">
+          ${hiddenList.map(a => a.unlocked ? `
+            <article class="is-unlocked is-secret">
+              <div class="achievement-card__head"><span>${a.icon || '★'}</span><b>+${a.xp} XP</b></div>
+              <strong>${escapeHtml(a.title)}</strong>
+              <small>${escapeHtml(a.desc)}</small>
+            </article>
+          ` : `
+            <article class="is-secret-locked">
+              <div class="achievement-card__head"><span>?</span><b>SECRET</b></div>
+              <strong>??? · Secret Achievement</strong>
+              <small>Hidden condition — explore ArcadeOS to unlock.</small>
+            </article>
+          `).join('')}
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h4 class="settings-section__title">UNLOCKABLE CABINET SKINS (${skins.filter(s => s.unlocked).length}/${skins.length})</h4>
+        <div class="skin-unlock-grid">
+          ${skins.map(s => `
+            <article class="skin-unlock-card ${s.unlocked ? 'is-unlocked' : 'is-locked'} ${activeSkin === s.id ? 'is-active' : ''}">
+              <div>
+                <span>${s.unlocked ? s.badge : `🔒 ${s.badge}`}</span>
+                <strong>${escapeHtml(s.name)}</strong>
+                <small>${escapeHtml(s.unlocked ? s.desc : s.unlockText)}</small>
+              </div>
+              <button type="button" data-skin-preset="${s.id}" ${s.unlocked ? '' : 'disabled'}>${activeSkin === s.id ? 'ACTIVE' : s.unlocked ? 'EQUIP' : 'LOCKED'}</button>
+            </article>
+          `).join('')}
+        </div>
+      </section>
+    </div>`;
 }
 
 function exportSystem() {
@@ -564,16 +628,23 @@ function importSystemFile(file) {
 }
 
 function showSystemToast(text) {
+  if (window.ArcadeOS?.toast) {
+    window.ArcadeOS.toast(text, { duration: 3500 });
+    return;
+  }
+  const setNative = window.ArcadeLoopGuard?.setNativeTimeout || window.setTimeout;
+  const clearNative = window.ArcadeLoopGuard?.clearNativeTimeout || window.clearTimeout;
   let node = document.querySelector('.system-toast');
   if (!node) {
     node = document.createElement('div');
     node.className = 'system-toast';
     node.style.cssText = 'position:fixed;right:18px;bottom:90px;z-index:999;padding:12px 15px;border:1px solid var(--line);border-radius:9px;background:rgba(5,10,24,.94);color:var(--cyan);font:700 .7rem JetBrains Mono;box-shadow:var(--shadow)';
+    node.addEventListener('click', () => { clearNative(node._timer); node.remove(); });
     document.body.appendChild(node);
   }
   node.textContent = text;
-  clearTimeout(node._timer);
-  node._timer = setTimeout(() => node.remove(), 2600);
+  clearNative(node._timer);
+  node._timer = setNative(() => node.remove(), 3500);
 }
 
 function storageAvailable(){try{const key='__arcade_test__';localStorage.setItem(key,'1');localStorage.removeItem(key);return true}catch{return false}}

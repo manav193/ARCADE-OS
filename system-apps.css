@@ -24,6 +24,25 @@ body.crt-effects .desktop:before{content:"";position:fixed;inset:0;z-index:989;p
 .skin-card strong{font:700 .72rem Inter;color:#fff}
 .skin-card.is-active{border-color:var(--cyan)!important;background:rgba(103,232,249,.14)!important;box-shadow:0 0 14px rgba(103,232,249,.16)}
 .skin-card.is-active span{color:var(--cyan)}
+.skin-card.is-locked{opacity:.52;border-style:dashed!important}
+.achievements-shell{display:grid;gap:18px}
+.achievements-hero__top{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.achievements-level-pill{padding:10px 14px;border:1px solid var(--cyan);border-radius:10px;background:rgba(103,232,249,.12);color:var(--cyan);font:800 .95rem JetBrains Mono;white-space:nowrap}
+.achievements-xp-track{height:7px;margin-top:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+.achievements-xp-track i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--violet));border-radius:inherit;transition:width .25s ease}
+.achievement-card__head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.achievement-card__head span{color:#facc15;font-size:1.35rem}
+.achievement-card__head b{padding:3px 7px;border:1px solid rgba(250,204,21,.28);border-radius:99px;color:#fde047;font:700 .56rem JetBrains Mono}
+.achievement-grid article.is-secret-locked{opacity:.42;border-style:dashed}
+.skin-unlock-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.skin-unlock-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px;border:1px solid rgba(255,255,255,.08);border-radius:11px;background:rgba(255,255,255,.03)}
+.skin-unlock-card.is-active{border-color:var(--cyan);background:rgba(103,232,249,.09)}
+.skin-unlock-card.is-locked{opacity:.55}
+.skin-unlock-card span{display:block;color:var(--cyan);font:800 .54rem JetBrains Mono;letter-spacing:.1em}
+.skin-unlock-card strong{display:block;margin-top:3px;font-size:.82rem}
+.skin-unlock-card small{display:block;margin-top:3px;color:var(--muted);font-size:.7rem}
+.skin-unlock-card button{padding:7px 11px;border:1px solid var(--line);border-radius:7px;background:rgba(103,232,249,.09);color:var(--cyan);font:700 .62rem JetBrains Mono;cursor:pointer;white-space:nowrap}
+.skin-unlock-card button:disabled{opacity:.5;cursor:not-allowed}
 .theme-swatches{display:flex;align-items:center;gap:6px}
 .theme-swatch{width:22px;height:22px;padding:0!important;border-radius:50%!important;border:2px solid rgba(255,255,255,.22)!important;background:var(--swatch)!important;cursor:pointer;transition:transform .15s,box-shadow .15s}
 .theme-swatch:hover{transform:scale(1.12)}

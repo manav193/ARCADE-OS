@@ -41,11 +41,14 @@ export function installGameAnimations(ArcadeOS) {
     if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' ','w','a','s','d'].includes(event.key)) pulse(active.id, 'input');
   });
 
+  const nativeTimeout = (fn, delay = 0) => (window.ArcadeLoopGuard?.setNativeTimeout || window.setTimeout)(fn, delay);
+  const clearNative = id => (window.ArcadeLoopGuard?.clearNativeTimeout || window.clearTimeout)(id);
+
   document.addEventListener('click', event => {
     const restart = event.target.closest('[data-restart-game],[data-exp-restart],[data-game-start],[data-game-control-restart]');
     if (!restart) return;
     const id = restart.dataset.restartGame || restart.dataset.expRestart || restart.dataset.gameStart || restart.dataset.gameControlRestart;
-    if (GAME_THEMES[id]) setTimeout(() => reset(id), 0);
+    if (GAME_THEMES[id]) nativeTimeout(() => reset(id), 0);
   });
 
   const api = {
@@ -113,7 +116,7 @@ export function installGameAnimations(ArcadeOS) {
     };
     sessions.set(id, session);
     startTimer(session);
-    session.introTimer = setTimeout(() => layer.querySelector('[data-game-animation-intro]')?.classList.add('is-hidden'), 1250);
+    session.introTimer = nativeTimeout(() => layer.querySelector('[data-game-animation-intro]')?.classList.add('is-hidden'), 1250);
     syncSession(session);
     pulse(id, 'launch');
   }
@@ -143,8 +146,8 @@ export function installGameAnimations(ArcadeOS) {
     flash?.classList.remove('is-active');
     void flash?.offsetWidth;
     flash?.classList.add('is-active');
-    clearTimeout(session.pulseTimer);
-    session.pulseTimer = setTimeout(() => {
+    clearNative(session.pulseTimer);
+    session.pulseTimer = nativeTimeout(() => {
       session.win.classList.remove('game-anim-pulse');
       flash?.classList.remove('is-active');
     }, type === 'command' ? 520 : 260);
@@ -185,7 +188,7 @@ export function installGameAnimations(ArcadeOS) {
       session.paused = true;
       clearInterval(session.timer);
       session.timer = null;
-      clearTimeout(session.pulseTimer);
+      clearNative(session.pulseTimer);
       session.win.classList.remove('game-anim-pulse');
       session.layer.classList.add('is-session-paused');
       session.layer.querySelector('[data-game-animation-flash]')?.classList.remove('is-active');
@@ -210,8 +213,8 @@ export function installGameAnimations(ArcadeOS) {
     const session = sessions.get(id);
     if (!session) return;
     clearInterval(session.timer);
-    clearTimeout(session.pulseTimer);
-    clearTimeout(session.introTimer);
+    clearNative(session.pulseTimer);
+    clearNative(session.introTimer);
     sessions.delete(id);
   }
 

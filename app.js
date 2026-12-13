@@ -103,6 +103,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   }
   updateClock();
   syncTopbarSkinControls();
+  syncTopbarProgression();
   const clockTimer=window.setInterval(()=>{if(!document.hidden&&!isCoreEmbed)updateClock();},10000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!isCoreEmbed)updateClock();});
   window.addEventListener('pagehide',()=>window.clearInterval(clockTimer),{once:true});
@@ -125,11 +126,15 @@ function handleClick(e){
 
   const skinToggle=e.target.closest('[data-toggle-skin]');
   if(skinToggle){
-    const nextSkin=getCurrentUiSkin()==='classic-retro'?'neon':'classic-retro';
+    const unlocked=getUnlockedSkins();
+    const current=getCurrentUiSkin();
+    const idx=unlocked.indexOf(current);
+    const nextSkin=unlocked[(idx+1)%unlocked.length]||'neon';
     applyUiSkin(nextSkin,true);
     window.ArcadeOS?.audio?.play('select');
     SystemBus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'uiSkin',value:nextSkin}}));
-    toast(nextSkin==='classic-retro'?'UI SKIN // 1980s CABINET':'UI SKIN // NEON CYBER');
+    const meta=SKIN_CATALOG.find(s=>s.id===nextSkin);
+    toast(`UI SKIN // ${(meta?.name||nextSkin).toUpperCase()}`);
     return;
   }
 
@@ -708,9 +713,180 @@ function grid(x){
   }
 }
 
+const SKIN_CATALOG=[
+  {id:'neon',name:'Neon Cyber',pill:'NEON CYBER',badge:'DEFAULT',unlockText:'Unlocked by default'},
+  {id:'classic-retro',name:'Classic 80s Cabinet',pill:'80S CABINET',badge:'CRT',unlockText:'Unlocked by default'},
+  {id:'dmg-handheld',name:'DMG Handheld',pill:'DMG LCD',badge:'LVL 3',unlockLevel:3,unlockText:'Reach Player Level 3'},
+  {id:'synth-gold',name:'Synth Gold',pill:'SYNTH GOLD',badge:'LVL 5',unlockLevel:5,unlockText:'Reach Player Level 5'},
+  {id:'nimo-matrix',name:'NIMO Matrix',pill:'NIMO MATRIX',badge:'SECRET',unlockAchievement:'root_access_granted',unlockText:'Secret: Root Access Granted'}
+];
+
+const ACHIEVEMENTS_CATALOG=[
+  {id:'first_quarter',title:'First Quarter',desc:'Complete your first arcade round.',xp:50,hidden:false,icon:'◉'},
+  {id:'maze_runner',title:'Maze Runner',desc:'Score 150+ points in Maze Chomp (Pac-Man).',xp:75,hidden:false,icon:'ᗧ'},
+  {id:'block_architect',title:'Block Architect',desc:'Clear 3+ lines in a single Block Drop run.',xp:75,hidden:false,icon:'▦'},
+  {id:'arcade_explorer',title:'Arcade Explorer',desc:'Finish rounds in 4 distinct arcade games.',xp:100,hidden:false,icon:'✦'},
+  {id:'veteran_player',title:'Veteran Player',desc:'Reach Player Level 5.',xp:150,hidden:false,icon:'★'},
+  {id:'root_access_granted',title:'Root Access Granted',desc:'Unlock NIMO Developer Mode via handshake.',xp:125,hidden:true,icon:'⌘',rewardSkin:'nimo-matrix'},
+  {id:'ghost_hunter',title:'Ghost Hunter',desc:'Eat all 4 frightened ghosts on a single Power Pellet in Pac-Man.',xp:150,hidden:true,icon:'👻'},
+  {id:'overdrive_pilot',title:'Overdrive Pilot',desc:'Score points while a NIMO Overdrive modifier is active.',xp:100,hidden:true,icon:'Ø'}
+];
+
+function nativeSetTimeout(fn,delay=0,...args){
+  const impl=window.ArcadeLoopGuard?.setNativeTimeout;
+  return typeof impl==='function'?impl(fn,delay,...args):window.setTimeout(fn,delay,...args);
+}
+function nativeClearTimeout(id){
+  const impl=window.ArcadeLoopGuard?.clearNativeTimeout;
+  return typeof impl==='function'?impl(id):window.clearTimeout(id);
+}
+
+function defaultProgressionState(){
+  return{xp:0,level:1,gamesPlayed:[],totalRuns:0,unlockedAchievements:[],unlockedSkins:['neon','classic-retro']};
+}
+
+function readProgressionState(){
+  const raw=Storage.get('progression',null);
+  const base=defaultProgressionState();
+  if(!raw||typeof raw!=='object')return base;
+  const xp=Math.max(0,Math.floor(Number(raw.xp)||0));
+  const unlockedAchievements=Array.isArray(raw.unlockedAchievements)?[...new Set(raw.unlockedAchievements.filter(Boolean))]:[];
+  const gamesPlayed=Array.isArray(raw.gamesPlayed)?[...new Set(raw.gamesPlayed.filter(Boolean))]:[];
+  const unlockedSkins=new Set(['neon','classic-retro',...(Array.isArray(raw.unlockedSkins)?raw.unlockedSkins:[])]);
+  const level=Math.floor(xp/250)+1;
+  if(level>=3)unlockedSkins.add('dmg-handheld');
+  if(level>=5)unlockedSkins.add('synth-gold');
+  if(unlockedAchievements.includes('root_access_granted'))unlockedSkins.add('nimo-matrix');
+  return{
+    xp,
+    level,
+    gamesPlayed,
+    totalRuns:Math.max(0,Math.floor(Number(raw.totalRuns)||0)),
+    unlockedAchievements,
+    unlockedSkins:[...unlockedSkins]
+  };
+}
+
+function writeProgressionState(next){
+  Storage.set('progression',next);
+  syncTopbarProgression(next);
+  return next;
+}
+
+function syncTopbarProgression(state=readProgressionState()){
+  const numEl=document.querySelector('[data-level-num]');
+  const fillEl=document.querySelector('[data-level-fill]');
+  const badge=document.querySelector('[data-level-badge]');
+  const xpInLevel=state.xp%250;
+  const pct=Math.max(0,Math.min(100,Math.round((xpInLevel/250)*100)));
+  if(numEl)numEl.textContent=String(state.level);
+  if(fillEl)fillEl.style.width=`${pct}%`;
+  if(badge)badge.title=`Level ${state.level} · ${state.xp} XP (${250-xpInLevel} XP to LVL ${state.level+1})`;
+}
+
+function showAchievementToast(achievement){
+  if(!achievement)return;
+  let n=document.querySelector('.achievement-toast');
+  if(!n){
+    n=document.createElement('div');
+    n.className='achievement-toast';
+    n.title='Click to dismiss';
+    n.addEventListener('click',()=>{
+      nativeClearTimeout(n._timer);
+      n.remove();
+    });
+    document.body.appendChild(n);
+  }
+  n.innerHTML=`<span>★</span><div><small style="display:block;color:#facc15;font-size:.55rem;letter-spacing:.12em">ACHIEVEMENT UNLOCKED · +${achievement.xp} XP</small><strong>${escapeHtml(achievement.title)}</strong></div>`;
+  nativeClearTimeout(n._timer);
+  n._timer=nativeSetTimeout(()=>n.remove(),3500);
+}
+
+function applyMilestoneSkins(state){
+  const added=[];
+  const ensureSkin=id=>{
+    if(!state.unlockedSkins.includes(id)){
+      state.unlockedSkins.push(id);
+      added.push(id);
+    }
+  };
+  if(state.level>=3)ensureSkin('dmg-handheld');
+  if(state.level>=5)ensureSkin('synth-gold');
+  if(state.unlockedAchievements.includes('root_access_granted'))ensureSkin('nimo-matrix');
+  return added;
+}
+
+function grantProgression({xpGain=0,achievementIds=[],gameId=null}={}){
+  const state=readProgressionState();
+  const prevSkins=[...state.unlockedSkins];
+  const prevAchievements=[...state.unlockedAchievements];
+  if(gameId){
+    state.totalRuns++;
+    if(!state.gamesPlayed.includes(gameId))state.gamesPlayed.push(gameId);
+  }
+  state.xp+=Math.max(0,Math.floor(Number(xpGain)||0));
+  state.level=Math.floor(state.xp/250)+1;
+
+  const newlyUnlocked=[];
+  const tryUnlock=id=>{
+    if(state.unlockedAchievements.includes(id))return;
+    const def=ACHIEVEMENTS_CATALOG.find(a=>a.id===id);
+    if(!def)return;
+    state.unlockedAchievements.push(id);
+    state.xp+=def.xp;
+    state.level=Math.floor(state.xp/250)+1;
+    newlyUnlocked.push(def);
+  };
+
+  achievementIds.forEach(tryUnlock);
+  if(state.level>=5)tryUnlock('veteran_player');
+  const newSkins=applyMilestoneSkins(state);
+  if(state.level>=5&&!state.unlockedAchievements.includes('veteran_player')){
+    tryUnlock('veteran_player');
+    applyMilestoneSkins(state).forEach(s=>{if(!newSkins.includes(s))newSkins.push(s);});
+  }
+
+  writeProgressionState(state);
+
+  newlyUnlocked.forEach(def=>showAchievementToast(def));
+  if(newSkins.length){
+    const labels=newSkins.map(id=>SKIN_CATALOG.find(s=>s.id===id)?.name||id).join(', ');
+    toast(`NEW SKIN UNLOCKED // ${labels.toUpperCase()}`,{duration:3500});
+  }
+
+  const changed=xpGain>0||newlyUnlocked.length>0||newSkins.length>0||prevAchievements.length!==state.unlockedAchievements.length||prevSkins.length!==state.unlockedSkins.length;
+  if(changed){
+    const payload={
+      xp:state.xp,
+      level:state.level,
+      xpInLevel:state.xp%250,
+      xpToNextLevel:250-(state.xp%250),
+      gamesPlayed:[...state.gamesPlayed],
+      unlockedAchievements:[...state.unlockedAchievements],
+      unlockedSkins:[...state.unlockedSkins],
+      newAchievements:newlyUnlocked.map(a=>a.id),
+      newSkins
+    };
+    SystemBus.dispatchEvent(new CustomEvent('progression:updated',{detail:payload}));
+    if(isIframe)postToPortfolio('ARCADE_PROGRESSION_EVENT',payload);
+  }
+  return state;
+}
+
+function getUnlockedSkins(){
+  return readProgressionState().unlockedSkins;
+}
+
+function isSkinUnlocked(skinId){
+  return getUnlockedSkins().includes(normalizeSkinId(skinId));
+}
+
 function normalizeSkinId(raw){
   const v=String(raw??'').trim().toLowerCase();
-  if(v==='classic-retro')return 'classic-retro';
+  if(v==='classic-retro'||v==='classic'||v==='retro'||v==='80s'||v==='cabinet'||v==='1980s')return 'classic-retro';
+  if(v==='dmg-handheld'||v==='dmg'||v==='handheld'||v==='gameboy')return 'dmg-handheld';
+  if(v==='synth-gold'||v==='synthgold'||v==='gold')return 'synth-gold';
+  if(v==='nimo-matrix'||v==='matrix'||v==='nimo')return 'nimo-matrix';
   return 'neon';
 }
 
@@ -722,11 +898,15 @@ function getCurrentUiSkin(){
 
 function syncTopbarSkinControls(){
   const skin=getCurrentUiSkin();
+  const unlocked=getUnlockedSkins();
+  const idx=unlocked.indexOf(skin);
+  const nextId=unlocked[(idx+1)%unlocked.length]||'classic-retro';
+  const nextMeta=SKIN_CATALOG.find(s=>s.id===nextId);
   const btn=document.querySelector('[data-toggle-skin]');
   if(btn){
-    btn.textContent=skin==='classic-retro'?'NEON CYBER':'80S CABINET';
-    btn.setAttribute('aria-pressed',String(skin==='classic-retro'));
-    btn.title=skin==='classic-retro'?'Switch to Neon Cyber UI':'Switch to Classic 1980s Cabinet UI';
+    btn.textContent=nextMeta?.pill||'80S CABINET';
+    btn.setAttribute('aria-pressed',String(skin!=='neon'));
+    btn.title=`Switch UI Skin to ${nextMeta?.name||nextId}`;
   }
   const hiEl=document.querySelector('[data-retro-highscore]');
   if(hiEl){
@@ -736,8 +916,9 @@ function syncTopbarSkinControls(){
   }
 }
 
-function applyUiSkin(skinId,persist=true){
-  const normalized=normalizeSkinId(skinId);
+function applyUiSkin(skinId,persist=true,options={}){
+  const requested=normalizeSkinId(skinId);
+  const normalized=(options.force||isSkinUnlocked(requested))?requested:'neon';
   document.body.dataset.uiSkin=normalized;
   document.body.classList.toggle('skin-classic-retro',normalized==='classic-retro');
   if(persist)Storage.set('uiSkin',normalized);
@@ -781,17 +962,38 @@ function updateClock(){
   if(c)c.textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 }
 
-function toast(t){
-  let n=document.querySelector('.system-toast');
+function clearGameToasts(){
+  document.querySelectorAll('.system-toast, .exp-toast').forEach(node=>{
+    if(node.dataset.gameToast==='true'||node.classList.contains('exp-toast')){
+      nativeClearTimeout(node._timer);
+      node.remove();
+    }
+  });
+}
+
+function toast(t,options={}){
+  const isExp=options.kind==='exp';
+  const selector=isExp?'.exp-toast':'.system-toast';
+  let n=document.querySelector(selector);
   if(!n){
     n=document.createElement('div');
-    n.className='system-toast';
-    n.style.cssText='position:fixed;right:18px;bottom:90px;z-index:999;padding:12px 15px;border:1px solid var(--line);border-radius:9px;background:rgba(5,10,24,.94);color:var(--cyan);font:700 .7rem JetBrains Mono;box-shadow:var(--shadow)';
+    n.className=isExp?'exp-toast':'system-toast';
+    if(!isExp){
+      n.style.cssText='position:fixed;right:18px;bottom:90px;z-index:999;padding:12px 15px;border:1px solid var(--line);border-radius:9px;background:rgba(5,10,24,.94);color:var(--cyan);font:700 .7rem JetBrains Mono;box-shadow:var(--shadow)';
+    }
+    n.title='Click to dismiss';
+    n.addEventListener('click',()=>{
+      nativeClearTimeout(n._timer);
+      n.remove();
+    });
     document.body.appendChild(n);
   }
-  n.textContent=t;
-  window.clearTimeout(n._timer);
-  n._timer=window.setTimeout(()=>n.remove(),2600);
+  const text=String(t||'');
+  n.dataset.gameToast=String(Boolean(options.gameToast||isExp||/GAME OVER|PERFECT GRID|DRIFT TERMINATED|SECTOR CLEARED/i.test(text)));
+  n.textContent=text;
+  nativeClearTimeout(n._timer);
+  const duration=Math.max(1000,Number(options.duration)||3500);
+  n._timer=nativeSetTimeout(()=>n.remove(),duration);
 }
 
 function escapeHtml(v){
@@ -868,6 +1070,7 @@ function mountInitialCoreAppIfNeeded(){
 }
 
 function buildReadyPayload(){
+  const prog=readProgressionState();
   return{
     embedded:isIframe,
     coreMode:isCoreEmbed,
@@ -876,6 +1079,7 @@ function buildReadyPayload(){
     theme:Storage.get('theme','')||'cyan',
     nimoAuthorized:Boolean(window.ArcadeOS?.cheats?.authorized),
     overdriveEnabled:Boolean(window.ArcadeOS?.cheats?.enabled),
+    progression:{xp:prog.xp,level:prog.level,unlockedAchievements:prog.unlockedAchievements,unlockedSkins:prog.unlockedSkins},
     apps:[...AppRegistry.keys()]
   };
 }
@@ -917,10 +1121,9 @@ window.addEventListener('message',event=>{
   if(data.type==='ARCADE_SYNC_THEME'){
     suppressThemeEcho=true;
     try{
-      const rawRemoteSkin=payload.uiSkin??payload.skin??(['classic-retro','retro','cabinet'].includes(String(payload.theme||'').toLowerCase())?'classic-retro':undefined);
+      const rawRemoteSkin=payload.uiSkin??payload.skin??(['classic-retro','retro','cabinet','dmg-handheld','synth-gold','nimo-matrix'].includes(String(payload.theme||'').toLowerCase())?payload.theme:undefined);
       if(rawRemoteSkin!==undefined){
-        const normalizedRemote=['classic-retro','classic','retro','80s','cabinet','1980s'].includes(String(rawRemoteSkin).trim().toLowerCase())?'classic-retro':'neon';
-        const nextSkin=applyUiSkin(normalizedRemote,false);
+        const nextSkin=applyUiSkin(rawRemoteSkin,false,{force:Boolean(payload.forceSkin)});
         SystemBus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'uiSkin',value:nextSkin,remote:true}}));
       }
       if(payload.theme!==undefined&&!['classic-retro','classic','retro','80s','cabinet'].includes(String(payload.theme||'').toLowerCase())){
@@ -969,12 +1172,33 @@ window.addEventListener('message',event=>{
   }
 });
 
+SystemBus.addEventListener('game:started',clearGameToasts);
+SystemBus.addEventListener('game:restarted',clearGameToasts);
+SystemBus.addEventListener('game:resumed',clearGameToasts);
+SystemBus.addEventListener('app:closed',event=>{
+  if(GAME_LIST.includes(event.detail?.id))clearGameToasts();
+});
+
 SystemBus.addEventListener('game:score',event=>{
-  window.setTimeout(syncTopbarSkinControls,0);
-  if(!isIframe)return;
   const id=event.detail?.id;
-  const score=Number(event.detail?.score||0);
-  if(!id)return;
+  const score=Math.max(0,Number(event.detail?.score||0));
+  if(id){
+    const scoreBonus=(id==='blockdrop'||id==='pong')?Math.min(180,score*12):Math.min(180,Math.floor(score/4));
+    const earnedXp=35+scoreBonus;
+    const toUnlock=['first_quarter'];
+    if(id==='pacman'&&score>=150)toUnlock.push('maze_runner');
+    if(id==='blockdrop'&&score>=3)toUnlock.push('block_architect');
+    const preState=readProgressionState();
+    const distinctGames=new Set([...preState.gamesPlayed,id]);
+    if(distinctGames.size>=4)toUnlock.push('arcade_explorer');
+    const cheats=window.ArcadeOS?.cheats;
+    if(cheats?.enabled&&score>0&&((cheats.getModifiers?.(id)?.length||0)>0||cheats.gameSpeed!==1)){
+      toUnlock.push('overdrive_pilot');
+    }
+    grantProgression({xpGain:earnedXp,achievementIds:toUnlock,gameId:id});
+  }
+  nativeSetTimeout(syncTopbarSkinControls,0);
+  if(!isIframe)return;
   const fairPlay=!window.ArcadeOS?.cheats?.shouldBlockScore?.();
   const prevScores=Storage.get('scores',{});
   const prevBest=Number(prevScores[id]||0);
@@ -988,6 +1212,16 @@ SystemBus.addEventListener('game:score',event=>{
   });
 });
 
+SystemBus.addEventListener('pacman:ghost-hunter',()=>{
+  grantProgression({achievementIds:['ghost_hunter']});
+});
+
+SystemBus.addEventListener('nimo:override-authorized',event=>{
+  grantProgression({achievementIds:['root_access_granted']});
+  if(!isIframe||suppressNimoEcho)return;
+  postToPortfolio('ARCADE_NIMO_AUTH',{authorized:true,code:event.detail?.code||null});
+});
+
 SystemBus.addEventListener('settings:changed',event=>{
   syncTopbarSkinControls();
   if(!isIframe||suppressThemeEcho)return;
@@ -997,11 +1231,6 @@ SystemBus.addEventListener('settings:changed',event=>{
       uiSkin:getCurrentUiSkin()
     });
   }
-});
-
-SystemBus.addEventListener('nimo:override-authorized',event=>{
-  if(!isIframe||suppressNimoEcho)return;
-  postToPortfolio('ARCADE_NIMO_AUTH',{authorized:true,code:event.detail?.code||null});
 });
 
 const EmbedBridge=Object.freeze({
@@ -1019,14 +1248,32 @@ const EmbedBridge=Object.freeze({
   }
 });
 
+const ProgressionService=Object.freeze({
+  getState:readProgressionState,
+  getSkins:()=>SKIN_CATALOG.map(s=>({...s,unlocked:isSkinUnlocked(s.id)})),
+  getAchievements:()=>{
+    const st=readProgressionState();
+    return ACHIEVEMENTS_CATALOG.map(a=>({...a,unlocked:st.unlockedAchievements.includes(a.id)}));
+  },
+  isSkinUnlocked,
+  grant:grantProgression,
+  syncTopbar:()=>syncTopbarProgression(),
+  reset:()=>{
+    const clean=writeProgressionState(defaultProgressionState());
+    applyUiSkin('neon',true);
+    return clean;
+  }
+});
+
 if(localStorage.getItem('arcadeos:uiSkin')===null){
   Storage.set('uiSkin','neon');
 }
 const bootSkin=hasUrlSkinOverride
-  ?(normalizeSkinId(initialUrlSkin)==='classic-retro'?'classic-retro':'neon')
+  ?normalizeSkinId(initialUrlSkin)
   :normalizeSkinId(Storage.get('uiSkin','neon'));
-applyUiSkin(bootSkin,false);
+applyUiSkin(bootSkin,false,{force:hasUrlSkinOverride&&bootSkin==='classic-retro'});
 applyThemeClass(initialUrlTheme!==null?initialUrlTheme:Storage.get('theme',''),false);
+syncTopbarProgression();
 if(Storage.get('reduceMotion',false))document.body.classList.add('reduce-motion');
 if(Storage.get('crtEffects',false))document.body.classList.add('crt-effects');
 
@@ -1036,9 +1283,12 @@ window.ArcadeOS=Object.assign(window.ArcadeOS||{},{
   registry:AppRegistry,
   bus:SystemBus,
   storage:Storage,
+  toast,
+  clearGameToasts,
   applyTheme:applyThemeClass,
   applySkin:applyUiSkin,
   getSkin:getCurrentUiSkin,
+  progression:ProgressionService,
   getAudioContext:getSharedAudioContext,
   unlockAudio:unlockSharedAudioContext,
   positionWindowSafely,

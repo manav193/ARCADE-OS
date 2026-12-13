@@ -12,3 +12,9 @@ body[data-ui-skin="classic-retro"] .command-rail__group button:hover{border-colo
 body[data-ui-skin="classic-retro"] .command-rail__group button.is-active{border:2px solid #d1d5db;background:#10131c;color:#39ff14}
 body[data-ui-skin="classic-retro"] .command-rail__group button.is-active>i{border-radius:0;background:#39ff14;box-shadow:0 0 8px #39ff14}
 body[data-ui-skin="classic-retro"] .command-rail__footer b,body[data-ui-skin="classic-retro"] .command-rail__window-count strong{color:#39ff14}
+body[data-ui-skin="dmg-handheld"] .command-rail{background:#9bbc0f;border-right:3px solid #0f380f;backdrop-filter:none!important}
+body[data-ui-skin="dmg-handheld"] .command-rail__head,body[data-ui-skin="dmg-handheld"] .command-rail__footer{border-color:#0f380f;background:#8bac0f}
+body[data-ui-skin="dmg-handheld"] .command-rail__group p,body[data-ui-skin="dmg-handheld"] .command-rail__group button,body[data-ui-skin="dmg-handheld"] .command-rail__home b{color:#0f380f}
+body[data-ui-skin="dmg-handheld"] .command-rail__group button.is-active{background:#306230;color:#9bbc0f;border-color:#0f380f}
+body[data-ui-skin="synth-gold"] .command-rail{background:rgba(11,7,32,.94);border-right:1px solid rgba(255,209,102,.32)}
+body[data-ui-skin="nimo-matrix"] .command-rail{background:rgba(2,8,5,.95);border-right:1px solid rgba(16,185,129,.36)}

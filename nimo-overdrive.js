@@ -681,16 +681,23 @@ export function installNimoOverdrive(ArcadeOS){
 }
 
 function showClassifiedToast(message){
+  if(window.ArcadeOS?.toast){
+    window.ArcadeOS.toast(message,{duration:3500});
+    return;
+  }
+  const setNative=window.ArcadeLoopGuard?.setNativeTimeout||window.setTimeout;
+  const clearNative=window.ArcadeLoopGuard?.clearNativeTimeout||window.clearTimeout;
   let n=document.querySelector('.system-toast');
   if(!n){
     n=document.createElement('div');
     n.className='system-toast';
     n.style.cssText='position:fixed;right:18px;bottom:90px;z-index:999;padding:12px 15px;border:1px solid var(--line);border-radius:9px;background:rgba(5,10,24,.94);color:var(--cyan);font:700 .7rem JetBrains Mono;box-shadow:var(--shadow)';
+    n.addEventListener('click',()=>{clearNative(n._timer);n.remove();});
     document.body.appendChild(n);
   }
   n.textContent=message;
-  window.clearTimeout(n._timer);
-  n._timer=window.setTimeout(()=>n.remove(),2600);
+  clearNative(n._timer);
+  n._timer=setNative(()=>n.remove(),3500);
 }
 
 function escapeHtml(v){
