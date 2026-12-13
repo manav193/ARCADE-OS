@@ -3,6 +3,7 @@ import { installNimoOverdrive } from './nimo-overdrive.js';
 import { installCheatScoreGuard } from './cheat-score-guard.js';
 
 const GAME_MUSIC={
+  pacman:{name:'Maze Fever',bpm:138,wave:'square',bass:[48,55,60,55,50,57,62,57],lead:[72,84,79,76,84,79,76,72]},
   snake:{name:'Neon Circuit',bpm:132,wave:'square',bass:[45,45,52,45,57,52,48,43],lead:[69,72,76,72,69,67,64,67]},
   breakout:{name:'Brick Pulse',bpm:124,wave:'triangle',bass:[40,40,47,47,43,43,38,38],lead:[64,67,71,67,62,67,69,67]},
   pong:{name:'Digital Rally',bpm:142,wave:'square',bass:[38,45,38,45,41,48,41,48],lead:[74,71,69,71,76,71,69,67]},
@@ -248,7 +249,79 @@ function createMusicService(storage,ArcadeOS){
     return Math.max(0,Math.min(100,Math.round((volume/0.4)*100)));
   }
 
+  let wakaToggle=0;
+
+  async function playPacSfx(kind='waka'){
+    const sfxAllowed=storage.get('sfxEnabled',storage.get('sound',true));
+    const pct=getMasterPercent();
+    if(!sfxAllowed||pct<=0)return false;
+    const ctx=getSharedCtx();
+    if(!ctx)return false;
+    if(ctx.state==='suspended'){
+      try{await ctx.resume();}catch{return false;}
+    }
+    const volScale=Math.max(0.05,Math.min(1,pct/100));
+    const sweep=(f1,f2,dur,wave='triangle',gain=0.13,delay=0)=>{
+      const t0=ctx.currentTime+0.004+delay;
+      const osc=ctx.createOscillator();
+      const amp=ctx.createGain();
+      osc.type=wave;
+      osc.frequency.setValueAtTime(f1,t0);
+      if(f2&&f2!==f1)osc.frequency.exponentialRampToValueAtTime(Math.max(20,f2),t0+dur);
+      amp.gain.setValueAtTime(0.0001,t0);
+      amp.gain.linearRampToValueAtTime(Math.min(0.3,gain*volScale),t0+0.008);
+      amp.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+      osc.connect(amp).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0+dur+0.02);
+    };
+
+    if(kind==='waka'){
+      wakaToggle^=1;
+      if(wakaToggle)sweep(250,440,0.055,'triangle',0.14,0);
+      else sweep(440,250,0.055,'triangle',0.14,0);
+      return true;
+    }
+    if(kind==='power'){
+      sweep(300,660,0.09,'square',0.13,0);
+      sweep(440,880,0.12,'triangle',0.14,0.07);
+      return true;
+    }
+    if(kind==='siren'){
+      sweep(480,620,0.07,'sine',0.065,0);
+      sweep(620,480,0.07,'sine',0.065,0.07);
+      return true;
+    }
+    if(kind==='ghostchomp'){
+      sweep(260,980,0.14,'square',0.15,0);
+      sweep(1180,1480,0.09,'triangle',0.14,0.12);
+      return true;
+    }
+    if(kind==='fruit'){
+      sweep(587.33,587.33,0.055,'square',0.13,0);
+      sweep(880,880,0.055,'square',0.13,0.055);
+      sweep(1174.66,1318.5,0.11,'triangle',0.15,0.11);
+      return true;
+    }
+    if(kind==='pacdeath'){
+      [520,440,360,280,200].forEach((f,i)=>sweep(f,f*0.76,0.075,'sawtooth',0.13,i*0.07));
+      sweep(190,110,0.14,'square',0.14,0.38);
+      return true;
+    }
+    if(kind==='stageclear'){
+      [[523.25,0],[659.25,.07],[783.99,.14],[659.25,.21],[783.99,.28],[1046.5,.36]].forEach(([f,d],i)=>{
+        sweep(f,f,i===5?0.18:0.065,i===5?'triangle':'square',0.14,d);
+      });
+      return true;
+    }
+    ArcadeOS.audio?.play(kind);
+    return true;
+  }
+
   function playSfx(sound='confirm'){
+    if(['waka','power','siren','ghostchomp','fruit','pacdeath','stageclear'].includes(sound)){
+      return playPacSfx(sound);
+    }
     if(!sfxEnabled)return;
     ArcadeOS.audio?.play(sound);
   }
@@ -265,6 +338,7 @@ function createMusicService(storage,ArcadeOS){
     play,
     stop,
     playSfx,
+    playPacSfx,
     setEnabled,
     setSfxEnabled,
     setVolume,

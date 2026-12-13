@@ -1,5 +1,5 @@
 const SESSION_KEY='workspace-session';
-const GAME_IDS=new Set(['snake','breakout','pong','blockdrop','voidinvaders','vectordrift']);
+const GAME_IDS=new Set(['snake','breakout','pong','blockdrop','voidinvaders','vectordrift','pacman']);
 const MAX_WINDOWS=10;
 const SAVE_DELAY=180;
 
@@ -35,7 +35,7 @@ export function installWorkspaceSession(ArcadeOS){
       .sort((a,b)=>(Number.parseInt(a.style.zIndex||'0',10)||0)-(Number.parseInt(b.style.zIndex||'0',10)||0))
       .slice(-MAX_WINDOWS)
       .map(snapshotWindow);
-    return{version:1,savedAt:new Date().toISOString(),windows};
+    return{version:1,uiSkin:ArcadeOS.storage.get('uiSkin','neon'),savedAt:new Date().toISOString(),windows};
   }
 
   function persist(){

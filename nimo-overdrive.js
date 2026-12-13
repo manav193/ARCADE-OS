@@ -1,4 +1,5 @@
 const GAME_MODIFIERS={
+  pacman:['INFINITE LIVES','POWER PELLET FRENZY','GHOST FREEZE','STAGE SKIP'],
   snake:['INVINCIBLE WALLS','SPAWN FOOD','SCORE MULTIPLIER'],
   breakout:['MULTIBALL','WIDE PADDLE','INFINITE LIVES'],
   pong:['PADDLE BOOST','BALL SPEED','AI DIFFICULTY'],
@@ -637,7 +638,7 @@ export function installNimoOverdrive(ArcadeOS){
 
   function applyModifier(gameId,modifier,active){
     if(modifier==='rapid_fire'){active?startAutoFire(gameId):stopAutomation(gameId);}
-    const immediate=['spawn_food','multiball','infinite_lives','next_piece_debug','clear_board','next_wave','asteroid_spawn'];
+    const immediate=['spawn_food','multiball','infinite_lives','next_piece_debug','clear_board','next_wave','asteroid_spawn','power_pellet_frenzy','stage_skip'];
     if(active&&immediate.includes(modifier))bus.dispatchEvent(new CustomEvent('cheat:command',{detail:{gameId,modifier}}));
     bus.dispatchEvent(new CustomEvent('cheat:modifier',{detail:{gameId,modifier,active}}));
   }

@@ -41,13 +41,16 @@ if (!failures.length) {
   }
   expect(html.indexOf('input-ownership-guard.js') < html.indexOf('app.js'), 'Input ownership guard must load before app.js');
   expect(html.indexOf('game-loop-guard.js') < html.indexOf('app.js'), 'Game loop guard must load before app.js');
-  for (const id of ['snake','breakout','pong','blockdrop','voidinvaders','vectordrift']) {
+  for (const id of ['pacman','snake','breakout','pong','blockdrop','voidinvaders','vectordrift']) {
     expect(navigation.includes(`'${id}'`), `Navigation is missing game: ${id}`);
     expect(animations.includes(`${id}:`), `Animation theme is missing game: ${id}`);
     expect(overdrive.includes(`${id}:`), `Overdrive modifiers are missing game: ${id}`);
     expect(loopGuard.includes(`'${id}'`), `Loop guard is missing game: ${id}`);
     expect(controls.includes(`'${id}'`), `Game controls is missing game: ${id}`);
   }
+  const coreStyles = read('styles.css');
+  expect(coreStyles.includes('data-ui-skin="classic-retro"'), 'Classic 1980s Retro Cabinet UI skin styles are missing');
+  expect(app.includes('applyUiSkin'), 'UI skin runtime switcher is missing');
   expect(app.includes('window.ArcadeOS='), 'Base runtime does not expose window.ArcadeOS');
   expect(music.includes('installNimoOverdrive(ArcadeOS)'), 'Music bootstrap does not install NIMO Overdrive');
   expect(music.includes('installCheatScoreGuard(ArcadeOS)'), 'Music bootstrap does not install cheat score guard');

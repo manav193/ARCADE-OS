@@ -1,6 +1,6 @@
 const NAV_GROUPS = [
   { label: 'PLAY', items: [
-    ['snake', '◉', 'Snake'], ['breakout', '▤', 'Breakout'], ['pong', '↔', 'Pong'],
+    ['pacman', 'ᗧ', 'Pac-Man'], ['snake', '◉', 'Snake'], ['breakout', '▤', 'Breakout'], ['pong', '↔', 'Pong'],
     ['blockdrop', '▦', 'Block Drop'], ['voidinvaders', '⌁', 'Invaders'], ['vectordrift', '△', 'Drift']
   ]},
   { label: 'SYSTEM', items: [
@@ -113,7 +113,7 @@ export function installNavigationShell(ArcadeOS) {
       rail.querySelector('[data-rail-search]')?.focus();
       return;
     }
-    if (!editable && event.altKey && !event.ctrlKey && !event.metaKey && /^[1-6]$/.test(event.key)) {
+    if (!editable && event.altKey && !event.ctrlKey && !event.metaKey && /^[1-7]$/.test(event.key)) {
       event.preventDefault();
       openFromRail(FLAT_ITEMS[Number(event.key) - 1]?.id);
       return;

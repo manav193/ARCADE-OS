@@ -1,5 +1,6 @@
-const GAME_IDS=['snake','breakout','pong','blockdrop','voidinvaders','vectordrift'];
+const GAME_IDS=['snake','breakout','pong','blockdrop','voidinvaders','vectordrift','pacman'];
 const GAME_META={
+  pacman:{title:'MAZE CHOMP',controls:'Swipe or use D-pad / WASD / Arrows'},
   snake:{title:'NEON SNAKE',controls:'Swipe or use D-pad / WASD / Arrows'},
   breakout:{title:'NEON BREAKOUT',controls:'Hold Left / Right or drag on canvas'},
   pong:{title:'NEON PONG',controls:'Hold Up / Down or drag on canvas'},

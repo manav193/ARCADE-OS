@@ -1,3 +1,8 @@
+const UI_SKINS = [
+  { id: 'neon', name: 'Neon Cyber', badge: 'MODERN', desc: 'Sleek dark glass & cyan neon glow' },
+  { id: 'classic-retro', name: 'Classic 80s Cabinet', badge: '1980s', desc: 'Beveled pixel marquee, amber & CRT green' }
+];
+
 const THEMES = [
   { id: '', name: 'Cyan Grid', swatch: '#67e8f9' },
   { id: 'theme-violet', name: 'Violet Core', swatch: '#c4b5fd' },
@@ -30,6 +35,7 @@ export function installSystemApps(ArcadeOS) {
   }
 
   function renderSettings() {
+    const currentSkin = storage.get('uiSkin', 'neon') === 'classic-retro' ? 'classic-retro' : 'neon';
     const currentTheme = storage.get('theme', '');
     const masterVol = resolveMasterVolume();
     const sfxEnabled = storage.get('sfxEnabled', storage.get('sound', true));
@@ -70,8 +76,20 @@ export function installSystemApps(ArcadeOS) {
         </section>
 
         <section class="settings-section">
-          <h4 class="settings-section__title">DISPLAY, THEME & PERFORMANCE</h4>
+          <h4 class="settings-section__title">DISPLAY, SKIN & PERFORMANCE</h4>
           <div class="settings-list">
+            ${settingRow(
+              'UI cabinet skin',
+              'Switch between Neon Cyber OS and Classic 1980s Arcade Cabinet shell',
+              `<div class="skin-preset-controls">
+                <div class="skin-cards" role="group" aria-label="UI skin presets">
+                  ${UI_SKINS.map(s => `<button type="button" class="skin-card ${currentSkin === s.id ? 'is-active' : ''}" data-skin-preset="${s.id}"><span>${s.badge}</span><strong>${s.name}</strong></button>`).join('')}
+                </div>
+                <select data-setting-skin aria-label="UI Skin">
+                  ${UI_SKINS.map(s => `<option value="${s.id}" ${currentSkin === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}
+                </select>
+              </div>`
+            )}
             ${settingRow(
               'Theme accent preset',
               'Select the system neon palette',
@@ -196,7 +214,7 @@ export function installSystemApps(ArcadeOS) {
   bus.addEventListener('nimo:override-authorized', () => refreshSettingsWindow());
   bus.addEventListener('nimo:override-revoked', () => refreshSettingsWindow());
   bus.addEventListener('settings:changed', event => {
-    if (event.detail?.key === 'sound') refreshSettingsWindow();
+    if (event.detail?.key === 'sound' || event.detail?.key === 'uiSkin') refreshSettingsWindow();
   });
 
   function refreshSettingsWindow() {
@@ -217,6 +235,17 @@ export function installSystemApps(ArcadeOS) {
   };
 }
 
+function setSkinPreference(ArcadeOS, value) {
+  const normalized = value === 'classic-retro' ? 'classic-retro' : 'neon';
+  if (ArcadeOS.applySkin) {
+    ArcadeOS.applySkin(normalized, true);
+  } else {
+    document.body.dataset.uiSkin = normalized;
+    ArcadeOS.storage.set('uiSkin', normalized);
+  }
+  ArcadeOS.bus.dispatchEvent(new CustomEvent('settings:changed', { detail: { key: 'uiSkin', value: normalized } }));
+}
+
 function setThemePreference(ArcadeOS, value) {
   const { storage, bus } = ArcadeOS;
   const next = ArcadeOS.applyTheme ? ArcadeOS.applyTheme(value, true) : value;
@@ -235,6 +264,9 @@ function setThemePreference(ArcadeOS, value) {
 
 function handleChange(event, ArcadeOS) {
   const { storage, bus } = ArcadeOS;
+  if (event.target.matches('[data-setting-skin]')) {
+    setSkinPreference(ArcadeOS, event.target.value);
+  }
   if (event.target.matches('[data-setting-theme]')) {
     setThemePreference(ArcadeOS, event.target.value);
   }
@@ -329,6 +361,12 @@ function resetWorkspaceAndScores(ArcadeOS) {
 function handleSystemClick(event, ArcadeOS, eventLog, renderSettings) {
   const { storage, registry, openApp, bus } = ArcadeOS;
 
+  const skinBtn = event.target.closest('[data-skin-preset]');
+  if (skinBtn) {
+    setSkinPreference(ArcadeOS, skinBtn.dataset.skinPreset);
+    return;
+  }
+
   const preset = event.target.closest('[data-theme-preset]');
   if (preset) {
     setThemePreference(ArcadeOS, preset.dataset.themePreset);
@@ -397,7 +435,7 @@ function handleSystemClick(event, ArcadeOS, eventLog, renderSettings) {
     }
   }
   if (event.target.closest('[data-reset-visuals]')) {
-    ['gridSize','glow','showHero','theme','reduceMotion','crtEffects'].forEach(key=>localStorage.removeItem(`arcadeos:${key}`));
+    ['gridSize','glow','showHero','theme','uiSkin','reduceMotion','crtEffects'].forEach(key=>localStorage.removeItem(`arcadeos:${key}`));
     applyPreferences(ArcadeOS);
     showSystemToast('VISUAL DEFAULTS RESTORED');
   }
@@ -405,6 +443,9 @@ function handleSystemClick(event, ArcadeOS, eventLog, renderSettings) {
 
 function applyPreferences(ArcadeOS) {
   const { storage } = ArcadeOS;
+  const skin = storage.get('uiSkin', 'neon') === 'classic-retro' ? 'classic-retro' : 'neon';
+  if (ArcadeOS.applySkin) ArcadeOS.applySkin(skin, false);
+  else document.body.dataset.uiSkin = skin;
   const theme = storage.get('theme','');
   if (ArcadeOS.applyTheme) {
     ArcadeOS.applyTheme(theme, false);
@@ -480,7 +521,7 @@ function trackAchievement(type, detail, storage) {
     if (!opened.includes(detail.id)) opened.push(detail.id);
     storage.set('openedApps', opened);
     if (opened.length >= 5) achievements['app-explorer'] = true;
-    if (['snake','breakout','pong','blockdrop','voidinvaders','vectordrift'].includes(detail.id)) achievements['game-on'] = true;
+    if (['snake','breakout','pong','blockdrop','voidinvaders','vectordrift','pacman'].includes(detail.id)) achievements['game-on'] = true;
   }
   if (type === 'game:score' && Number(detail?.score) > 0) achievements['high-scorer'] = true;
   if (type === 'nimo:override-authorized') achievements['developer'] = true;

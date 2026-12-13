@@ -3,7 +3,7 @@
 
   if (global.ArcadeLoopGuard) return;
 
-  const gameIds = new Set(['snake', 'breakout', 'pong', 'blockdrop', 'voidinvaders', 'vectordrift']);
+  const gameIds = new Set(['snake', 'breakout', 'pong', 'blockdrop', 'voidinvaders', 'vectordrift', 'pacman']);
   const nativeRaf = global.requestAnimationFrame.bind(global);
   const nativeCancelRaf = global.cancelAnimationFrame.bind(global);
   const nativeSetTimeout = global.setTimeout.bind(global);

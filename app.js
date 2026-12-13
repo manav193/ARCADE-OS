@@ -1,8 +1,8 @@
 const AppRegistry=new Map(),SystemBus=new EventTarget();
 const THEME_CLASSES=['theme-violet','theme-amber','theme-emerald','theme-crimson'];
 const THEME_CYCLE=['',...THEME_CLASSES];
-const GAME_LIST=['snake','breakout','pong','blockdrop','voidinvaders','vectordrift'];
-const APP_ALIASES={neonsnake:'snake',neonbreakout:'breakout',neonpong:'pong',invaders:'voidinvaders',drift:'vectordrift',config:'settings',calculator:'calc',cybercalc:'calc'};
+const GAME_LIST=['snake','breakout','pong','blockdrop','voidinvaders','vectordrift','pacman'];
+const APP_ALIASES={neonsnake:'snake',neonbreakout:'breakout',neonpong:'pong',invaders:'voidinvaders',drift:'vectordrift',mazechomp:'pacman','pac-man':'pacman',pac:'pacman',config:'settings',calculator:'calc',cybercalc:'calc'};
 
 const isIframe=(()=>{try{return window.self!==window.top}catch{return true}})();
 const urlParams=new URLSearchParams(window.location.search);
@@ -11,6 +11,7 @@ const initialEmbedApp=(urlParams.get('app')||urlParams.get('game')||'').trim().t
 const initialAutoStart=['1','true','yes'].includes((urlParams.get('autostart')||'').trim().toLowerCase());
 const initialEmbedBg=(urlParams.get('bg')||'transparent').trim().toLowerCase();
 const initialUrlTheme=urlParams.get('theme');
+const initialUrlSkin=urlParams.get('uiSkin')||urlParams.get('skin');
 const isEmbedded=isIframe||isCoreEmbed;
 
 /* --- Unified Shared Web Audio Context & Global First-Gesture Unlocker --- */
@@ -100,6 +101,7 @@ window.addEventListener('DOMContentLoaded',()=>{
     window.addEventListener('pagehide',()=>window.clearTimeout(t),{once:true});
   }
   updateClock();
+  syncTopbarSkinControls();
   const clockTimer=window.setInterval(()=>{if(!document.hidden&&!isCoreEmbed)updateClock();},10000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!isCoreEmbed)updateClock();});
   window.addEventListener('pagehide',()=>window.clearInterval(clockTimer),{once:true});
@@ -118,6 +120,16 @@ function handleClick(e){
         window.ArcadeOS?.audio?.play('click');
       }
     }
+  }
+
+  const skinToggle=e.target.closest('[data-toggle-skin]');
+  if(skinToggle){
+    const nextSkin=getCurrentUiSkin()==='classic-retro'?'neon':'classic-retro';
+    applyUiSkin(nextSkin,true);
+    window.ArcadeOS?.audio?.play('select');
+    SystemBus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'uiSkin',value:nextSkin}}));
+    toast(nextSkin==='classic-retro'?'UI SKIN // 1980s CABINET':'UI SKIN // NEON CYBER');
+    return;
   }
 
   const o=e.target.closest('[data-open]');
@@ -695,6 +707,46 @@ function grid(x){
   }
 }
 
+function normalizeSkinId(raw){
+  const v=String(raw??'').trim().toLowerCase();
+  if(['classic-retro','classic','retro','80s','cabinet','1980s'].includes(v))return 'classic-retro';
+  return 'neon';
+}
+
+function getCurrentUiSkin(){
+  return normalizeSkinId(document.body.dataset.uiSkin||Storage.get('uiSkin','neon'));
+}
+
+function syncTopbarSkinControls(){
+  const skin=getCurrentUiSkin();
+  const btn=document.querySelector('[data-toggle-skin]');
+  if(btn){
+    btn.textContent=skin==='classic-retro'?'NEON CYBER':'80S CABINET';
+    btn.setAttribute('aria-pressed',String(skin==='classic-retro'));
+    btn.title=skin==='classic-retro'?'Switch to Neon Cyber UI':'Switch to Classic 1980s Cabinet UI';
+  }
+  const hiEl=document.querySelector('[data-retro-highscore]');
+  if(hiEl){
+    const scores=Storage.get('scores',{})||{};
+    const topScore=Object.values(scores).reduce((m,n)=>Math.max(m,Number(n)||0),0);
+    hiEl.textContent=String(Math.min(999999,topScore)).padStart(5,'0');
+  }
+}
+
+function applyUiSkin(skinId,persist=true){
+  const normalized=normalizeSkinId(skinId);
+  document.body.dataset.uiSkin=normalized;
+  document.body.classList.toggle('skin-classic-retro',normalized==='classic-retro');
+  if(persist)Storage.set('uiSkin',normalized);
+  syncTopbarSkinControls();
+  const sel=document.querySelector('[data-setting-skin]');
+  if(sel)sel.value=normalized;
+  document.querySelectorAll('[data-skin-preset]').forEach(el=>{
+    el.classList.toggle('is-active',el.dataset.skinPreset===normalized);
+  });
+  return normalized;
+}
+
 function normalizeThemeId(raw){
   const v=String(raw??'').trim().toLowerCase();
   if(!v||v==='cyan'||v==='default'||v==='neon'||v==='dark')return '';
@@ -817,6 +869,7 @@ function buildReadyPayload(){
     embedded:isIframe,
     coreMode:isCoreEmbed,
     activeApp:document.body.dataset.activeApp||initialEmbedApp||null,
+    uiSkin:getCurrentUiSkin(),
     theme:Storage.get('theme','')||'cyan',
     nimoAuthorized:Boolean(window.ArcadeOS?.cheats?.authorized),
     overdriveEnabled:Boolean(window.ArcadeOS?.cheats?.enabled),
@@ -861,7 +914,12 @@ window.addEventListener('message',event=>{
   if(data.type==='ARCADE_SYNC_THEME'){
     suppressThemeEcho=true;
     try{
-      if(payload.theme!==undefined){
+      const incomingSkin=payload.uiSkin??payload.skin??(['classic-retro','classic','retro','80s','cabinet'].includes(String(payload.theme||'').toLowerCase())?payload.theme:undefined);
+      if(incomingSkin!==undefined){
+        const nextSkin=applyUiSkin(incomingSkin,true);
+        SystemBus.dispatchEvent(new CustomEvent('settings:changed',{detail:{key:'uiSkin',value:nextSkin,remote:true}}));
+      }
+      if(payload.theme!==undefined&&!['classic-retro','classic','retro','80s','cabinet'].includes(String(payload.theme||'').toLowerCase())){
         const nextTheme=applyThemeClass(payload.theme,true);
         const sel=document.querySelector('[data-setting-theme]');
         if(sel)sel.value=nextTheme;
@@ -908,6 +966,7 @@ window.addEventListener('message',event=>{
 });
 
 SystemBus.addEventListener('game:score',event=>{
+  window.setTimeout(syncTopbarSkinControls,0);
   if(!isIframe)return;
   const id=event.detail?.id;
   const score=Number(event.detail?.score||0);
@@ -926,9 +985,13 @@ SystemBus.addEventListener('game:score',event=>{
 });
 
 SystemBus.addEventListener('settings:changed',event=>{
+  syncTopbarSkinControls();
   if(!isIframe||suppressThemeEcho)return;
-  if(event.detail?.key==='theme'&&!event.detail?.remote){
-    postToPortfolio('ARCADE_SYNC_THEME',{theme:event.detail.value||'cyan'});
+  if((event.detail?.key==='theme'||event.detail?.key==='uiSkin')&&!event.detail?.remote){
+    postToPortfolio('ARCADE_SYNC_THEME',{
+      theme:Storage.get('theme','')||'cyan',
+      uiSkin:getCurrentUiSkin()
+    });
   }
 });
 
@@ -952,6 +1015,7 @@ const EmbedBridge=Object.freeze({
   }
 });
 
+applyUiSkin(initialUrlSkin!==null?initialUrlSkin:Storage.get('uiSkin','neon'),initialUrlSkin!==null);
 applyThemeClass(initialUrlTheme!==null?initialUrlTheme:Storage.get('theme',''),initialUrlTheme!==null);
 if(Storage.get('reduceMotion',false))document.body.classList.add('reduce-motion');
 if(Storage.get('crtEffects',false))document.body.classList.add('crt-effects');
@@ -963,6 +1027,8 @@ window.ArcadeOS=Object.assign(window.ArcadeOS||{},{
   bus:SystemBus,
   storage:Storage,
   applyTheme:applyThemeClass,
+  applySkin:applyUiSkin,
+  getSkin:getCurrentUiSkin,
   getAudioContext:getSharedAudioContext,
   unlockAudio:unlockSharedAudioContext,
   positionWindowSafely,

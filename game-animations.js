@@ -1,4 +1,5 @@
 const GAME_THEMES = {
+  pacman: { label: 'MAZE CHOMP', accent: '#facc15', secondary: '#38bdf8', glyph: 'ᗧ', motion: 'slither' },
   snake: { label: 'NEON SNAKE', accent: '#67e8f9', secondary: '#22d3ee', glyph: '◉', motion: 'slither' },
   breakout: { label: 'NEON BREAKOUT', accent: '#facc15', secondary: '#fb7185', glyph: '▤', motion: 'impact' },
   pong: { label: 'NEON PONG', accent: '#fb7185', secondary: '#67e8f9', glyph: '↔', motion: 'rally' },

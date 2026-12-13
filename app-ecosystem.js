@@ -11,7 +11,7 @@ export const MAX_CONCURRENT_REQUESTS = 30;
 
 export const RESERVED_IDS = new Set([
   'library', 'terminal', 'notes', 'settings', 'about', 'calc', 'calculator',
-  'snake', 'breakout', 'pong', 'blockdrop', 'voidinvaders', 'vectordrift',
+  'pacman', 'snake', 'breakout', 'pong', 'blockdrop', 'voidinvaders', 'vectordrift',
   'developer', 'diagnostics', 'services', 'events', 'storage-inspector',
   'achievements', 'music', 'stats', 'nimo', 'overdrive', 'system',
   'constructor', 'prototype', '__proto__'
@@ -354,7 +354,7 @@ export function normalizeManifest(app) {
   const id = String(app.id).toLowerCase();
   let category = app.category;
   if (!category) {
-    if (['snake','breakout','pong','blockdrop','voidinvaders','vectordrift'].includes(id)) category = 'games';
+    if (['pacman','snake','breakout','pong','blockdrop','voidinvaders','vectordrift'].includes(id)) category = 'games';
     else if (['settings','about','customizer','sound','stats'].includes(id)) category = 'system';
     else if (['developer','diagnostics','services'].includes(id)) category = 'developer';
     else if (['nimo','overdrive'].includes(id)) category = 'intelligence';
