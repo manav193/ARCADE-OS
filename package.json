@@ -8,7 +8,8 @@
     "check:contracts": "node scripts/check-contracts.mjs",
     "check:workspace": "node scripts/check-workspace-session.mjs",
     "check:ecosystem": "node scripts/check-ecosystem.mjs",
-    "test": "npm run check:syntax && npm run check:contracts && npm run check:workspace && npm run check:ecosystem"
+    "check:palette": "node scripts/check-command-palette.mjs",
+    "test": "npm run check:syntax && npm run check:contracts && npm run check:workspace && npm run check:ecosystem && npm run check:palette"
   },
   "engines": {
     "node": ">=20"
