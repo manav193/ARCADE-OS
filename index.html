@@ -27,6 +27,7 @@
   <link rel="stylesheet" href="game-controls.css" data-game-controls-css>
   <link rel="stylesheet" href="app-ecosystem.css">
   <link rel="stylesheet" href="command-palette.css">
+  <link rel="stylesheet" href="daily-challenges.css">
   <script src="input-ownership-guard.js"></script>
   <script src="game-loop-guard.js"></script>
   <script type="module" src="app.js" defer></script>
@@ -41,6 +42,7 @@
     import { installWindowStateSync } from './window-state-sync.js';
     import { installWorkspaceSession } from './workspace-session.js';
     import { installCommandPalette } from './command-palette.js';
+    import { installDailyChallenges } from './daily-challenges.js';
     if (localStorage.getItem('arcadeos:sound') === null) localStorage.setItem('arcadeos:sound', 'true');
     const install = () => {
       if (!window.ArcadeOS) return requestAnimationFrame(install);
@@ -54,6 +56,7 @@
       installWindowStateSync(window.ArcadeOS);
       installWorkspaceSession(window.ArcadeOS);
       installCommandPalette(window.ArcadeOS);
+      installDailyChallenges(window.ArcadeOS);
     };
     install();
   </script>

@@ -9,7 +9,8 @@
     "check:workspace": "node scripts/check-workspace-session.mjs",
     "check:ecosystem": "node scripts/check-ecosystem.mjs",
     "check:palette": "node scripts/check-command-palette.mjs",
-    "test": "npm run check:syntax && npm run check:contracts && npm run check:workspace && npm run check:ecosystem && npm run check:palette"
+    "check:challenges": "node scripts/check-daily-challenges.mjs",
+    "test": "npm run check:syntax && npm run check:contracts && npm run check:workspace && npm run check:ecosystem && npm run check:palette && npm run check:challenges"
   },
   "engines": {
     "node": ">=20"

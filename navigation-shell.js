@@ -1,5 +1,6 @@
 const NAV_GROUPS = [
   { label: 'PLAY', items: [
+    ['challenges', '⚡', 'Daily Quests'],
     ['pacman', 'ᗧ', 'Pac-Man'], ['snake', '◉', 'Snake'], ['breakout', '▤', 'Breakout'], ['pong', '↔', 'Pong'],
     ['blockdrop', '▦', 'Block Drop'], ['voidinvaders', '⌁', 'Invaders'], ['vectordrift', '△', 'Drift']
   ]},
